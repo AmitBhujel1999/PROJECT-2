@@ -286,6 +286,7 @@ export interface StockRow {
 	current_stock: Qty;
 	purchase_price: Money;
 	selling_price: Money;
+	average_cost: Money;
 	cost_value: Money;
 	retail_value: Money;
 	reorder_level: Qty;

@@ -262,6 +262,61 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task NewCompanyOnThisComputerNeedsNoApproval()
+    {
+        await SetUp();
+        var created = (await Post("/api/companies/", new { name = "Second Shop", admin_username = "owner", admin_password = "Owner@12345" },
+            HttpStatusCode.Created)).GetProperty("data");
+        var slug = created.GetProperty("slug").GetString();
+        var list = (await Get("/api/companies/")).GetProperty("data").GetProperty("companies").EnumerateArray();
+        Assert.Contains(list, c => c.GetProperty("slug").GetString() == slug);
+    }
+
+    [Fact]
+    public async Task VatReportByFiscalYearAndMonth()
+    {
+        await SetUp();
+        var product = (await Post("/api/products/", new { name = "Rice", sku_code = "R1", unit = "KG", opening_stock = "10", purchase_price = "100", selling_price = "150" },
+            HttpStatusCode.Created)).GetProperty("data").GetProperty("id").GetInt64();
+        var customer = (await Post("/api/customers/", new { name = "Sita", pan_vat_no = "123456789" }, HttpStatusCode.Created)).GetProperty("data").GetProperty("id").GetInt64();
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        await Post("/api/sales/", new
+        {
+            party = customer, date = today.ToString("yyyy-MM-dd"),
+            items = new[] { new { product, quantity = "2", unit_price = "150", tax_rate = "13" } },
+        }, HttpStatusCode.Created);
+        var (_, month, _) = Accounting.Core.Common.NepaliDate.FromAd(today);
+        var d = (await Get($"/api/reports/vat/?from_month={month}&to_month={month}&view=sales")).GetProperty("data");
+        Assert.Equal(Accounting.Core.Reports.VatReport.FiscalYearOf(today), d.GetProperty("fiscal_year").GetInt32());
+        Assert.Equal(12, d.GetProperty("months").GetArrayLength());
+        Assert.Equal("Shrawan", d.GetProperty("months")[0].GetProperty("label").GetString());
+        Assert.Equal("39.00", d.GetProperty("total").GetProperty("sales_vat").GetString());
+        var row = Assert.Single(d.GetProperty("register").EnumerateArray());
+        Assert.Equal("123456789", row.GetProperty("party_pan").GetString());
+        await Get("/api/reports/vat/?from_month=3&to_month=4", HttpStatusCode.BadRequest); // Asar comes after Shrawan
+        foreach (var view in new[] { "summary", "sales", "purchases" })
+        {
+            using var pdf = await _http.GetAsync($"/api/reports/vat/?view={view}&export=pdf");
+            Assert.Equal("application/pdf", pdf.Content.Headers.ContentType?.MediaType);
+        }
+
+        // Excel: summary + both books, amounts as real numbers.
+        using var xlsx = await _http.GetAsync($"/api/reports/vat/?from_month={month}&to_month={month}&export=xlsx");
+        using var book = new XLWorkbook(await xlsx.Content.ReadAsStreamAsync());
+        Assert.Equal(["VAT Report", "Sales Book (VAT)", "Purchase Book (VAT)"], book.Worksheets.Select(w => w.Name));
+        var sheet = book.Worksheet("Sales Book (VAT)");
+        var vatCell = sheet.CellsUsed().Single(c => c.GetString() == "VAT");
+        Assert.Equal(39m, sheet.Cell(vatCell.Address.RowNumber + 1, vatCell.Address.ColumnNumber).GetValue<decimal>());
+        Assert.Equal("123456789", sheet.CellsUsed().Single(c => c.GetString() == "123456789").GetString());
+
+        // Every other report gets a one-sheet workbook too.
+        using var sales = await _http.GetAsync("/api/reports/sales/?export=xlsx");
+        Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", sales.Content.Headers.ContentType?.MediaType);
+        using var salesBook = new XLWorkbook(await sales.Content.ReadAsStreamAsync());
+        Assert.Equal("Sales Report", Assert.Single(salesBook.Worksheets).Name);
+    }
+
+    [Fact]
     public async Task BackupThenRestoreAfterRestart()
     {
         await SetUp();

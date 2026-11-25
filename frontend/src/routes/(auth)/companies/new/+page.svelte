@@ -11,7 +11,6 @@
 
 	/** First run of the desktop program: sets up the main company itself, no approval needed. */
 	const setup = page.url.searchParams.get('setup') === '1';
-	let companies = $state<{ slug: string; name: string }[]>([]);
 	let form = $state({
 		name: '',
 		address: '',
@@ -21,17 +20,12 @@
 		admin_name: '',
 		admin_username: '',
 		admin_password: '',
-		authorize_company: page.url.searchParams.get('from') ?? 'main',
-		authorize_username: '',
-		authorize_password: '',
 		date_system: 'BS',
 		demo: false
 	});
 	let errors = $state<Record<string, string>>({});
 	let error = $state('');
 	let busy = $state(false);
-
-	api.get<{ companies: { slug: string; name: string }[] }>('companies/').then((res) => (companies = res.companies));
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
@@ -133,26 +127,6 @@
 				</Field>
 			</div>
 		</section>
-
-		{#if !setup}
-			<section class="grid gap-4 border-t pt-6">
-				<div>
-					<h2 class="text-base font-semibold">Approve with an existing admin</h2>
-					<p class="text-sm text-muted-foreground">An administrator of one of your companies must allow this.</p>
-				</div>
-				<div class="grid items-start gap-4 sm:grid-cols-3">
-					<Field label="Company" for="z-company" error={errors.authorize_company}>
-						<Select id="z-company" bind:value={form.authorize_company} options={companies.map((c) => ({ value: c.slug, label: c.name }))} />
-					</Field>
-					<Field label="Admin username" for="z-user" required error={errors.authorize_username}>
-						<Input id="z-user" autocomplete="username" bind:value={form.authorize_username} required />
-					</Field>
-					<Field label="Admin password" for="z-pw" required error={errors.authorize_password}>
-						<Input id="z-pw" type="password" autocomplete="current-password" bind:value={form.authorize_password} required />
-					</Field>
-				</div>
-			</section>
-		{/if}
 
 		{#if error}<p class="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{error}</p>{/if}
 

@@ -68,11 +68,11 @@ public sealed record StockAdjustment(
 
 public sealed record StockPeriod(decimal Opening, decimal QuantityIn, decimal QuantityOut, decimal Closing);
 
-/// <summary>One stock register line: totals, stock, valuation and status for a product.</summary>
+/// <summary>One stock register line: totals, stock, valuation (at weighted average cost from bills, as in the P&amp;L) and status.</summary>
 public sealed record StockRegisterRow(
     long ProductId, string Name, string SkuCode, string Unit, decimal ReorderLevel, decimal PurchasePrice,
     decimal SellingPrice, bool IsActive, decimal TotalPurchased, decimal TotalSold, decimal TotalAdjusted,
-    decimal CurrentStock, decimal CostValue, decimal RetailValue, string StockStatus);
+    decimal CurrentStock, decimal CostValue, decimal RetailValue, string StockStatus, decimal AverageCost = 0m);
 
 public sealed record StockRegisterSummary(int ProductCount, decimal TotalCostValue, decimal TotalRetailValue, int LowStockCount, int OutOfStockCount);
 

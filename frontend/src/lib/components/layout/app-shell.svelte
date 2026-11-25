@@ -8,6 +8,7 @@
 	import { calendar } from '$lib/stores/calendar.svelte';
 	import { phone } from '$lib/stores/viewport.svelte';
 	import { cn } from '$lib/utils';
+	import { requestWindowClose } from '$lib/desktop';
 	import { MENUS, filterMenu, nepaliFiscalYear, type MenuLeaf } from './menu';
 	import MenuTree from './menu-tree.svelte';
 	import CloudBanner from './cloud-banner.svelte';
@@ -88,11 +89,16 @@
 			}
 			if (bare || dialogOpen() || typing(document.activeElement)) return;
 			const back = document.querySelector<HTMLAnchorElement>('[data-back]');
+			// Esc on the dashboard closes the company (desktop program asks first).
+			if (!back && page.url.pathname === '/dashboard' && requestWindowClose()) return;
 			goto(back?.getAttribute('href') ?? '/dashboard');
 			return;
 		}
 		if (e.key === 'F2' && !dialogOpen()) {
-			const add = document.querySelector<HTMLElement>('[data-shortcut="add"], [data-testid^="new-"]');
+			// On an entry screen F2 saves; elsewhere it opens "new".
+			const add =
+				document.querySelector<HTMLElement>('[data-shortcut="save"]:not([disabled])') ??
+				document.querySelector<HTMLElement>('[data-shortcut="add"], [data-testid^="new-"]');
 			if (add) {
 				e.preventDefault();
 				add.click();
@@ -104,6 +110,8 @@
 			window.print();
 		}
 	}
+	/** Sale / purchase entry: F2 saves there. */
+	const entryPage = $derived(/^\/(sales|purchases)\/new/.test(page.url.pathname));
 </script>
 
 <svelte:window onkeydown={onKeydown} onclick={() => (openMenu = null)} />
@@ -196,7 +204,7 @@
 					<div class="window print-full">
 						<div class="window-body">{@render children()}</div>
 						<div class="window-keys no-print" aria-label="Keyboard shortcuts">
-							<span><b>F2</b> Add</span><span><b>F5</b> Print</span><span><b>Esc</b> Back</span><span><b>Alt</b>+letter Menu</span><span><b>Ctrl+K</b> Search</span>
+							<span><b>F2</b> {entryPage ? 'Save' : 'Add'}</span><span><b>F5</b> Print</span><span><b>Esc</b> Back</span><span><b>Alt</b>+letter Menu</span><span><b>Ctrl+K</b> Search</span>
 						</div>
 					</div>
 				{/if}

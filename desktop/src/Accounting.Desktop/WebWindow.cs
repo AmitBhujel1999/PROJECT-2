@@ -39,6 +39,16 @@ public sealed class WebWindow : Window
         {
             if (!_isMain)
                 return;
+            // Signed in: the close button first closes the company and goes back to the sign-in
+            // page, where another company can be chosen. Closing there quits the program.
+            if (!App.Restarting && SignedInPage())
+            {
+                e.Cancel = true;
+                if (MessageBox.Show(this, "Close this company?\n\nYou will go back to the sign-in page, where you can choose a company.",
+                        "Mero Lekhapal", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) == MessageBoxResult.Yes)
+                    _ = CloseCompany();
+                return;
+            }
             if (!App.Restarting && MessageBox.Show(this, "Quit Mero Lekhapal?\n\nYou will need to sign in again next time.", "Mero Lekhapal",
                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
             {
@@ -75,6 +85,12 @@ public sealed class WebWindow : Window
         };
         Core.NewWindowRequested += OnNewWindow;
         Core.WindowCloseRequested += (_, _) => Close();
+        // Esc on the dashboard or the sign-in page (lib/desktop.ts): same as the close button.
+        Core.WebMessageReceived += (_, e) =>
+        {
+            if (_isMain && IsOurs(new Uri(e.Source)) && e.TryGetWebMessageAsString() == "close-window")
+                Dispatcher.BeginInvoke(Close);
+        };
         if (start is not null)
         {
             // Sign in again every time the program starts: forget the last sign-in. Done on start
@@ -119,6 +135,42 @@ public sealed class WebWindow : Window
         e.NewWindow = child.Core;
         e.Handled = true;
         deferral.Complete();
+    }
+
+    /// <summary>Pages shown before signing in; any other page of ours means a company is open.</summary>
+    private static readonly string[] SignedOutPages = ["/login", "/forgot-password", "/reset-password", "/companies/new", "/link"];
+
+    private bool SignedInPage()
+    {
+        if (Core is null || !Uri.TryCreate(Core.Source, UriKind.Absolute, out var uri) || !IsOurs(uri) || uri.Scheme != "http")
+            return false;
+        var path = uri.AbsolutePath.TrimEnd('/');
+        return !SignedOutPages.Any(p => path.Equals(p, StringComparison.OrdinalIgnoreCase) || path.StartsWith(p + "/", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Signs out (as the Log out menu does) and shows the sign-in page with its company list.</summary>
+    private async Task CloseCompany()
+    {
+        try
+        {
+            await Core.ExecuteScriptAsync(
+                """
+                (async () => {
+                  try {
+                    const token = document.cookie.match(/acct_csrftoken=([^;]+)/)?.[1] ?? '';
+                    await fetch('/api/auth/logout/', { method: 'POST', headers: { 'X-CSRFToken': token } });
+                  } finally {
+                    location.replace('/login');
+                  }
+                })();
+                """);
+        }
+        catch (Exception)
+        {
+            // The page could not run the script: drop the sign-in cookie and load the sign-in page directly.
+            Core.CookieManager.DeleteCookies(Accounting.Server.ApiServer.SessionCookie, App.Home.AbsoluteUri);
+            Core.Navigate(new Uri(App.Home, "/login").AbsoluteUri);
+        }
     }
 
     private static bool IsOurs(Uri uri) =>

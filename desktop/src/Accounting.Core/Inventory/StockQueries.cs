@@ -67,16 +67,25 @@ public static class StockQueries
         var args = Args(filter, page);
         const string where = "WHERE (@status IS NULL OR stock_status = @status)";
         var count = tx.Scalar<long>($"{RegisterSql} SELECT COUNT(*) FROM register {where}", args);
+        var costs = Costs(tx, filter);
+        // Value is stock x average cost (not stored), so that sort happens here over every row.
+        if (filter.Ordering?.TrimStart('-') == "cost_value")
+        {
+            var all = tx.Rows($"{RegisterSql} SELECT * FROM register {where}", args).Select(r => MapRegister(r, costs));
+            var sorted = (filter.Ordering.StartsWith('-') ? all.OrderByDescending(r => r.CostValue) : all.OrderBy(r => r.CostValue)).ThenBy(r => r.ProductId);
+            return new Page<StockRegisterRow>(sorted.Skip(page.Offset).Take(page.Size).ToList(), (int)count, page.Page, page.Size);
+        }
         var rows = tx.Rows($"{RegisterSql} SELECT * FROM register {where} ORDER BY {OrderBy(filter.Ordering)} LIMIT @limit OFFSET @offset", args)
-            .Select(MapRegister).ToList();
+            .Select(r => MapRegister(r, costs)).ToList();
         return new Page<StockRegisterRow>(rows, (int)count, page.Page, page.Size);
     }
 
     /// <summary>Totals over every product matching the filter.</summary>
     public static StockRegisterSummary Summary(Tx tx, RegisterFilter filter)
     {
+        var costs = Costs(tx, filter);
         var rows = tx.Rows($"{RegisterSql} SELECT * FROM register WHERE (@status IS NULL OR stock_status = @status)", Args(filter, PageRequest.First))
-            .Select(MapRegister).ToList();
+            .Select(r => MapRegister(r, costs)).ToList();
         return new StockRegisterSummary(
             rows.Count,
             rows.Sum(r => r.CostValue),
@@ -89,7 +98,7 @@ public static class StockQueries
     {
         var rows = tx.Rows($"{RegisterSql} SELECT * FROM register WHERE stock_status IN ('LOW_STOCK', 'OUT_OF_STOCK') ORDER BY current_stock, name",
                 Args(new RegisterFilter { IsActive = true }, PageRequest.First))
-            .Select(MapRegister);
+            .Select(r => MapRegister(r, Costs(tx, new RegisterFilter())));
         return (limit is { } n ? rows.Take(n) : rows).ToList();
     }
 
@@ -105,15 +114,21 @@ public static class StockQueries
         offset = page.Offset,
     };
 
-    private static StockRegisterRow MapRegister(Row r)
+    /// <summary>Weighted average cost per product from opening stock and purchase bills up to the as-of date.</summary>
+    private static Dictionary<long, decimal> Costs(Tx tx, RegisterFilter filter) =>
+        Reports.Statements.AverageCosts(tx, filter.AsOf ?? new DateOnly(9999, 12, 31));
+
+    private static StockRegisterRow MapRegister(Row r, Dictionary<long, decimal> costs)
     {
         var stock = r.Qty("current_stock");
-        var cost = r.Money("purchase_price");
+        var price = r.Money("purchase_price");
+        // No bill or opening stock yet: AverageCosts falls back to the item's purchase price.
+        var average = costs.TryGetValue(r.Long("id"), out var c) ? c : price;
         var retail = r.Money("selling_price");
         return new StockRegisterRow(
             r.Long("id"), r.Str("name"), r.Str("sku_code"), Units.Parse(r.Str("unit")).Display(), r.Qty("reorder_level"),
-            cost, retail, r.Bool("is_active"), r.Qty("total_purchased"), r.Qty("total_sold"), r.Qty("total_adjusted"),
-            stock, Money.Round(stock * cost), Money.Round(stock * retail), r.Str("stock_status"));
+            price, retail, r.Bool("is_active"), r.Qty("total_purchased"), r.Qty("total_sold"), r.Qty("total_adjusted"),
+            stock, Money.Round(stock * average), Money.Round(stock * retail), r.Str("stock_status"), Money.Round(average));
     }
 
     public sealed record LedgerFilter

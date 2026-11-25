@@ -16,7 +16,7 @@ public static class InventoryApi
         id = r.ProductId, sku_code = r.SkuCode, name = r.Name, unit = r.Unit.ToUpperInvariant(), unit_display = r.Unit, opening_stock = Json.Q(openingStock),
         total_purchased = Json.Q(r.TotalPurchased), total_sold = Json.Q(r.TotalSold), total_adjusted = Json.Q(r.TotalAdjusted),
         current_stock = Json.Q(r.CurrentStock), purchase_price = Json.M(r.PurchasePrice), selling_price = Json.M(r.SellingPrice),
-        cost_value = Json.M(r.CostValue), retail_value = Json.M(r.RetailValue), reorder_level = Json.Q(r.ReorderLevel),
+        average_cost = Json.M(r.AverageCost), cost_value = Json.M(r.CostValue), retail_value = Json.M(r.RetailValue), reorder_level = Json.Q(r.ReorderLevel),
         stock_status = r.StockStatus, is_active = r.IsActive,
     };
 

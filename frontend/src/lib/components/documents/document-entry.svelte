@@ -46,10 +46,12 @@
 		discount_value: string;
 		/** Rupees off each unit, from the product's Fixed default; the line discount follows the quantity until edited. */
 		per_unit_off: string;
+		/** Line amount before VAT typed from the bill (after its discounts, with excise etc.); price and discount follow it. */
+		amount_entry: string;
 	}
 
 	let nextKey = 1;
-	const newRow = (): Row => ({ key: nextKey++, product: null, label: '', unit: '', stock: null, quantity: '1', unit_price: '', discount_type: '', discount_value: '', per_unit_off: '' });
+	const newRow = (): Row => ({ key: nextKey++, product: null, label: '', unit: '', stock: null, quantity: '1', unit_price: '', discount_type: '', discount_value: '', per_unit_off: '', amount_entry: '' });
 
 	let partyId = $state<number | null>(null);
 	let partyLabel = $state('');
@@ -66,6 +68,48 @@
 	let paidAmount = $state('');
 	let paymentAccount = $state<number | null>(null);
 	let paymentRef = $state('');
+
+	// Mass entry: after Save, clear the form for the next document instead of opening the saved one.
+	// On by default for purchase bills; remembered per kind on this computer.
+	let continueEntry = $state(readContinue());
+	function readContinue(): boolean {
+		try {
+			const v = localStorage.getItem(`entry-continue-${kind}`);
+			return v === null ? kind === 'purchase' : v === '1';
+		} catch {
+			return kind === 'purchase';
+		}
+	}
+	function setContinue(v: boolean) {
+		continueEntry = v;
+		try {
+			localStorage.setItem(`entry-continue-${kind}`, v ? '1' : '0');
+		} catch {
+			/* storage blocked: the choice lasts for this page only */
+		}
+	}
+	let savedCount = $state(0);
+
+	/** Ready for the next document: keeps the date and payment choice, clears everything else. */
+	function resetForNext() {
+		partyId = null;
+		partyLabel = '';
+		creditDays = 0;
+		dueTouched = false;
+		dueDate = date;
+		vendorBillNumber = '';
+		rows = [newRow()];
+		invDiscountType = '';
+		invDiscountValue = '';
+		notes = '';
+		paidAmount = '';
+		paymentRef = '';
+		totals = null;
+		previewError = '';
+		errors = {};
+		stockErrorProduct = null;
+		setTimeout(() => document.getElementById('party')?.focus());
+	}
 
 	let totals = $state<Totals | null>(null);
 	let previewError = $state('');
@@ -109,6 +153,7 @@
 			row.unit = p.unit_display;
 			row.stock = p.current_stock;
 			row.unit_price = isSale ? p.selling_price : p.purchase_price;
+			row.amount_entry = '';
 			applyProductDiscount(row, p);
 			if (rows[rows.length - 1] === row) rows.push(newRow());
 		}
@@ -138,13 +183,49 @@
 	}
 
 	function onQuantity(row: Row) {
-		followQuantity(row);
+		if (row.amount_entry !== '') fromAmount(row);
+		else followQuantity(row);
 		schedulePreview();
 	}
 
 	function onDiscountEdit(row: Row) {
 		row.per_unit_off = '';
+		row.amount_entry = '';
 		schedulePreview();
+	}
+
+	function onPriceEdit(row: Row) {
+		row.amount_entry = '';
+		schedulePreview();
+	}
+
+	function onAmountEdit(row: Row, value: string) {
+		row.amount_entry = value;
+		fromAmount(row);
+		schedulePreview();
+	}
+
+	/**
+	 * Unit price from the amount typed for the line: price = amount / qty rounded up to the paisa,
+	 * and the few paisa that rounding adds come off as a fixed line discount, so the line's amount
+	 * is exactly what was typed. All in whole paisa / thousandths of a unit, as the server calculates.
+	 */
+	function fromAmount(row: Row) {
+		const amount = Number(row.amount_entry);
+		const q = Math.round((Number(row.quantity) || 0) * 1000);
+		if (row.amount_entry === '' || !Number.isFinite(amount) || amount < 0 || q <= 0) return;
+		const t = Math.round(amount * 100);
+		const price = Math.floor((t * 1000 + q - 1) / q);
+		const gross = Math.floor((q * price + 500) / 1000);
+		row.unit_price = (price / 100).toFixed(2);
+		row.per_unit_off = '';
+		if (gross > t) {
+			row.discount_type = 'FIXED';
+			row.discount_value = ((gross - t) / 100).toFixed(2);
+		} else {
+			row.discount_type = '';
+			row.discount_value = '';
+		}
 	}
 
 	// "Create new item": make a product without leaving the entry, then put it in a row.
@@ -243,8 +324,14 @@
 		try {
 			const res = await api.post<TradeDoc>(`${apiPath}/`, payload());
 			const doc = res.data;
-			toast.success(`✓ ${res.message}`);
 			for (const w of doc.warnings ?? []) toast.warning(`⚠ ${w}`);
+			if (action === 'save' && continueEntry) {
+				savedCount++;
+				toast.success(`✓ ${doc.invoice_number ?? doc.bill_number ?? "Bill"} saved: ${doc.customer_name ?? doc.vendor_name ?? ""}, ${auth.currency} ${money(doc.total_amount)}. Enter the next ${isSale ? 'sale' : 'bill'}.`);
+				resetForNext();
+				return;
+			}
+			toast.success(`✓ ${res.message}`);
 			await goto(`/${apiPath}/${doc.id}${action === 'print' ? '?print=1' : action === 'pdf' ? '?pdf=1' : ''}`);
 		} catch (err) {
 			if (err instanceof ApiError) {
@@ -362,7 +449,7 @@
 									</div>
 									<div>
 										<p class="mb-1 text-[11px] text-muted-foreground">{isSale ? 'Price' : 'Unit cost'}</p>
-										<Input type="number" min="0" step="0.01" bind:value={row.unit_price} oninput={schedulePreview} class="h-9 text-right" aria-label="Price row {i + 1}" />
+										<Input type="number" min="0" step="0.01" bind:value={row.unit_price} oninput={() => onPriceEdit(row)} class="h-9 text-right" aria-label="Price row {i + 1}" />
 									</div>
 									<div class="col-span-2 flex items-center gap-2">
 										<select class="h-9 w-24 rounded-md border bg-background px-1.5 text-sm" bind:value={row.discount_type} onchange={() => onDiscountEdit(row)} aria-label="Discount type row {i + 1}">
@@ -371,9 +458,11 @@
 										{#if row.discount_type}
 											<Input type="number" min="0" step="0.01" bind:value={row.discount_value} oninput={() => onDiscountEdit(row)} class="h-9 w-24 text-right" aria-label="Discount value row {i + 1}" />
 										{/if}
-										<div class="ml-auto text-right">
-											<p class="font-semibold tabular-nums">{ln ? money(ln.net_amount) : '—'}</p>
-											{#if ln}<p class="text-[11px] text-muted-foreground">{auth.taxLabel} {ln.tax_rate}%{Number(ln.discount_amount) > 0 ? ` · −${money(ln.discount_amount)}` : ''}</p>{/if}
+										<div class="ml-auto w-32 text-right">
+											<Input type="number" min="0" step="0.01" value={row.amount_entry !== '' ? row.amount_entry : (ln?.net_amount ?? '')}
+												oninput={(e) => onAmountEdit(row, e.currentTarget.value)} class="h-9 text-right font-semibold" aria-label="Amount row {i + 1}"
+												title="Amount before {auth.taxLabel} from the bill; the unit price is worked out from it" />
+											{#if ln}<p class="mt-0.5 text-[11px] text-muted-foreground">{auth.taxLabel} {ln.tax_rate}%{Number(ln.discount_amount) > 0 && row.amount_entry === '' ? ` · −${money(ln.discount_amount)}` : ''}</p>{/if}
 										</div>
 									</div>
 								</div>
@@ -387,14 +476,14 @@
 					<thead>
 						<tr>
 							<th class="w-8">#</th>
-							<th class="min-w-64">Item</th>
+							<th class="min-w-52">Item</th>
 							<th class="num">Stock</th>
 							<th class="num w-24">Qty</th>
-							<th class="num w-32">{isSale ? 'Price' : 'Unit cost'}</th>
+							<th class="num w-28">{isSale ? 'Price' : 'Unit cost'}</th>
 							<th class="w-28">Discount</th>
 							<th class="num w-24">Value</th>
 							<th class="num">Tax %</th>
-							<th class="num">Amount</th>
+							<th class="num w-24" title="Type the line amount before {auth.taxLabel} from the bill (after discounts, with excise or other duties); the unit price is worked out from it">Amount<div class="text-[10px] font-normal normal-case text-muted-foreground">excl. {auth.taxLabel}</div></th>
 							<th class="w-10" aria-label="Remove"></th>
 						</tr>
 					</thead>
@@ -430,7 +519,7 @@
 								<td>
 									<Input type="number" min="0.001" step="any" bind:value={row.quantity} oninput={() => onQuantity(row)} class="h-8 w-24 text-right" aria-label="Quantity row {i + 1}" aria-invalid={!!short} />
 								</td>
-								<td><Input type="number" min="0" step="0.01" bind:value={row.unit_price} oninput={schedulePreview} class="h-8 w-32 text-right" aria-label="Price row {i + 1}" /></td>
+								<td><Input type="number" min="0" step="0.01" bind:value={row.unit_price} oninput={() => onPriceEdit(row)} class="h-8 w-28 text-right" aria-label="Price row {i + 1}" /></td>
 								<td>
 									<select class="h-8 w-24 rounded-md border bg-background px-1.5 text-sm" bind:value={row.discount_type} onchange={() => onDiscountEdit(row)} aria-label="Discount type row {i + 1}">
 										<option value="">None</option><option value="PERCENTAGE">%</option><option value="FIXED">Fixed</option>
@@ -439,10 +528,12 @@
 								<td><Input type="number" min="0" step="0.01" bind:value={row.discount_value} oninput={() => onDiscountEdit(row)} disabled={!row.discount_type} class="h-8 w-24 text-right" aria-label="Discount value row {i + 1}" /></td>
 								<td class="num text-muted-foreground">{ln?.tax_rate ?? ''}</td>
 								<td class="num font-medium">
-									{#if ln}
-										{money(ln.net_amount)}
-										{#if Number(ln.discount_amount) > 0}<div class="text-[11px] font-normal text-muted-foreground">−{money(ln.discount_amount)}</div>{/if}
-									{/if}
+									<Input type="number" min="0" step="0.01" value={row.amount_entry !== '' ? row.amount_entry : (ln?.net_amount ?? '')}
+										oninput={(e) => onAmountEdit(row, e.currentTarget.value)} disabled={!row.product} class="h-8 w-24 text-right font-medium"
+										aria-label="Amount row {i + 1}" data-testid="amount-row-{i + 1}"
+										title="Amount before {auth.taxLabel} from the bill; the unit price is worked out from it" />
+									{#if ln && row.amount_entry === '' && Number(ln.discount_amount) > 0}<div class="text-[11px] font-normal text-muted-foreground">−{money(ln.discount_amount)}</div>{/if}
+									{#if row.amount_entry !== ''}<div class="text-[11px] font-normal text-muted-foreground">from bill</div>{/if}
 								</td>
 								<td>
 									<button type="button" class="rounded p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600" onclick={() => removeRow(i)} aria-label="Remove row {i + 1}"><Trash2 class="size-4" /></button>
@@ -508,6 +599,9 @@
 		</Card>
 
 		{#if phone.current}
+			<label class="flex items-center gap-2 px-1 text-sm">
+				<input type="checkbox" checked={continueEntry} onchange={(e) => setContinue(e.currentTarget.checked)} />After saving, start the next {isSale ? 'sale' : 'bill'}
+			</label>
 			<!-- Phone: total and save stay at the bottom of the screen -->
 			<div class="h-20"></div>
 			<div class="no-print fixed inset-x-0 bottom-0 z-40 flex items-center gap-3 border-t bg-background px-3 pt-2 shadow-[0_-4px_12px_rgba(0,0,0,0.06)]" style="padding-bottom: calc(10px + env(safe-area-inset-bottom))">
@@ -515,15 +609,20 @@
 					<p class="text-[11px] text-muted-foreground">Total ({auth.currency}){#if previewing} · updating…{/if}</p>
 					<p class="text-lg font-bold tabular-nums">{money(totals?.total_amount ?? '0')}</p>
 				</div>
-				<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc"><Save />Save {isSale ? 'sale' : 'purchase'}</Button>
+				<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc" data-shortcut="save"><Save />Save {isSale ? 'sale' : 'purchase'}</Button>
 			</div>
 		{:else}
 		<div class="grid gap-2">
-			<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc"><Save />Save {isSale ? 'sale' : 'purchase'}</Button>
+			<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc" data-shortcut="save"><Save />Save {isSale ? 'sale' : 'purchase'} <span class="text-xs opacity-70">(F2)</span></Button>
 			<div class="grid grid-cols-2 gap-2">
 				<Button variant="outline" disabled={saving} onclick={() => save('print')} data-testid="save-print"><Printer />Save & Print</Button>
 				<Button variant="outline" disabled={saving} onclick={() => save('pdf')} data-testid="save-pdf"><FileDown />Save & PDF</Button>
 			</div>
+			<label class="flex items-start gap-2 rounded-md border bg-card px-3 py-2 text-sm">
+				<input type="checkbox" checked={continueEntry} onchange={(e) => setContinue(e.currentTarget.checked)} class="mt-0.5" data-testid="continue-entry" />
+				<span>After saving, start the next {isSale ? 'sale' : 'bill'}
+					<span class="block text-xs text-muted-foreground">For entering many {isSale ? 'sales' : 'bills'} quickly.{#if savedCount}&nbsp;{savedCount} saved so far.{/if}</span></span>
+			</label>
 		</div>
 		{/if}
 	</div>

@@ -1,10 +1,19 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { requestWindowClose } from '$lib/desktop';
 
 	let { children } = $props();
 	const wide = $derived(page.url.pathname.startsWith('/companies'));
+
+	// Esc on the sign-in page quits the desktop program (it asks first).
+	function onKeydown(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || e.defaultPrevented || page.url.pathname !== '/login') return;
+		if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="listbox"]')) return;
+		if (requestWindowClose()) e.preventDefault();
+	}
 </script>
 
+<svelte:window onkeydown={onKeydown} />
 <div class="grid min-h-screen place-items-center bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950 p-4">
 	{#if wide}
 		<!-- Company setup: the page draws its own wide two-panel card. -->

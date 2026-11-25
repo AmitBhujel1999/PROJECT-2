@@ -69,10 +69,10 @@
 	<div class="overflow-x-auto">
 		<table class="table-base" data-testid="stock-register">
 			<thead>
-				<tr><th>SKU</th><th>Item</th><th>Unit</th><th class="num">Purchased</th><th class="num">Sold</th><th class="num">Adjusted</th><th class="num">Current stock</th><th class="num">Cost value</th><th class="num">Retail value</th><th class="num">Reorder</th><th>Status</th></tr>
+				<tr><th>SKU</th><th>Item</th><th>Unit</th><th class="num">Purchased</th><th class="num">Sold</th><th class="num">Adjusted</th><th class="num">Current stock</th><th class="num" title="Weighted average cost from opening stock and purchase bills">Avg cost</th><th class="num">Cost value</th><th class="num">Retail value</th><th class="num">Reorder</th><th>Status</th></tr>
 			</thead>
 			<tbody>
-				<TableState loading={list.loading} error={list.error} empty={!list.items.length} colspan={11} />
+				<TableState loading={list.loading} error={list.error} empty={!list.items.length} colspan={12} />
 				{#each list.items as r (r.id)}
 					<tr>
 						<td class="whitespace-nowrap font-mono text-xs">{r.sku_code}</td>
@@ -82,6 +82,7 @@
 						<td class="num">{qty(r.total_sold)}</td>
 						<td class="num">{qty(r.total_adjusted)}</td>
 						<td class="num font-semibold">{qty(r.current_stock)}</td>
+						<td class="num text-muted-foreground">{money(r.average_cost)}</td>
 						<td class="num">{money(r.cost_value)}</td>
 						<td class="num">{money(r.retail_value)}</td>
 						<td class="num">{qty(r.reorder_level)}</td>

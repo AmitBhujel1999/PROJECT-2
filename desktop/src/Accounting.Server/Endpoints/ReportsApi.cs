@@ -24,10 +24,19 @@ public static class ReportsApi
     {
         var settings = a.Settings;
         var today = a.Db.Today();
-        return kind == "pdf"
-            ? Api.File(Pdf.Write(table, settings), "application/pdf", table.FileName("pdf", today), inline: a.Q("inline") == "1")
-            : Api.File(Csv.Write(table, settings), "text/csv; charset=utf-8", table.FileName("csv", today));
+        return kind switch
+        {
+            "pdf" => Api.File(Pdf.Write(table, settings), "application/pdf", table.FileName("pdf", today), inline: a.Q("inline") == "1"),
+            "xlsx" => Export(a, kind, [table]),
+            _ => Api.File(Csv.Write(table, settings), "text/csv; charset=utf-8", table.FileName("csv", today)),
+        };
     }
+
+    /// <summary>Excel workbook with one sheet per table (other formats use the first table).</summary>
+    public static IResult Export(Api a, string kind, IReadOnlyList<ReportTable> tables) =>
+        kind == "xlsx"
+            ? Api.File(ReportXlsx.Write(tables, a.Settings), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", tables[0].FileName("xlsx", a.Db.Today()))
+            : Export(a, kind, tables[0]);
 
     private static string F(decimal v) => Format.Money(v);
     private static string Date(Api a, DateOnly d) => Format.Date(d, a.Settings.DateSystem == "BS");
@@ -104,11 +113,11 @@ public static class ReportsApi
             Title = "Stock Report",
             Meta = [.. filter.Start is { } s ? new[] { ("Movements from", Date(a, s)) } : [], ("As of", Date(a, filter.AsOf ?? a.Db.Today()))],
             Columns = [new("SKU"), new("Item", Width: 2.2), new("Unit", Width: 0.6), new("Purchased", true), new("Sold", true), new("Stock", true),
-                new("Cost Value", true), new("Retail Value", true), new("Reorder Lvl", true), new("Status")],
-            Totals = ["", "TOTAL", "", "", "", "", F(summary.TotalCostValue), F(summary.TotalRetailValue), "", ""],
+                new("Avg Cost", true), new("Cost Value", true), new("Retail Value", true), new("Reorder Lvl", true), new("Status")],
+            Totals = ["", "TOTAL", "", "", "", "", "", F(summary.TotalCostValue), F(summary.TotalRetailValue), "", ""],
         };
         foreach (var r in rows)
-            table.Add(r.SkuCode, r.Name, r.Unit, Format.Qty(r.TotalPurchased), Format.Qty(r.TotalSold), Format.Qty(r.CurrentStock), F(r.CostValue),
+            table.Add(r.SkuCode, r.Name, r.Unit, Format.Qty(r.TotalPurchased), Format.Qty(r.TotalSold), Format.Qty(r.CurrentStock), F(r.AverageCost), F(r.CostValue),
                 F(r.RetailValue), Format.Qty(r.ReorderLevel), Format.Status(r.StockStatus));
         return table;
     }
@@ -365,7 +374,7 @@ public static class ReportsApi
                 id = r.ProductId, sku_code = r.SkuCode, name = r.Name, unit = r.Unit, opening_stock = Json.Q(openings.GetValueOrDefault(r.ProductId)),
                 total_purchased = Json.Q(r.TotalPurchased), total_sold = Json.Q(r.TotalSold), total_adjusted = Json.Q(r.TotalAdjusted),
                 current_stock = Json.Q(r.CurrentStock), purchase_price = Json.M(r.PurchasePrice), selling_price = Json.M(r.SellingPrice),
-                cost_value = Json.M(r.CostValue), retail_value = Json.M(r.RetailValue), reorder_level = Json.Q(r.ReorderLevel), stock_status = r.StockStatus,
+                average_cost = Json.M(r.AverageCost), cost_value = Json.M(r.CostValue), retail_value = Json.M(r.RetailValue), reorder_level = Json.Q(r.ReorderLevel), stock_status = r.StockStatus,
                 is_active = r.IsActive,
             }, new Dictionary<string, object?>
             {
@@ -455,6 +464,107 @@ public static class ReportsApi
         }
 
         // Financial statements
+        // VAT report: fiscal year (Shrawan–Asar) and a range of its months; registers (sales/purchase books) for that range
+        api.MapGet("reports/vat", (HttpContext h) =>
+        {
+            var a = Api.Of(h);
+            a.Require("reports.view");
+            var today = a.Db.Today();
+            var years = a.Read(tx => VatReport.FiscalYears(tx, today));
+            var fy = (int)(a.Int("fiscal_year") ?? VatReport.FiscalYearOf(today));
+            if (fy < NepaliDate.MinYear || fy >= NepaliDate.MaxYear)
+                throw new ValidationError("fiscal_year", "Fiscal year is outside the supported B.S. range.");
+            if (!years.Contains(fy))
+                years = [.. years.Append(fy).OrderDescending()];
+            int Pos(string name, int fallback)
+            {
+                var m = (int)(a.Int(name) ?? VatReport.FiscalMonths[fallback]);
+                var i = VatReport.FiscalMonths.ToList().IndexOf(m);
+                return i >= 0 ? i : throw new ValidationError(name, "Month must be 1 (Baishakh) to 12 (Chaitra).");
+            }
+            var from = Pos("from_month", 0);
+            var to = Pos("to_month", 11);
+            if (to < from)
+                throw new ValidationError("to_month", "End month must come after the start month (Shrawan to Asar order).");
+
+            var months = a.Read(tx => VatReport.Months(tx, fy));
+            var selected = months.GetRange(from, to - from + 1);
+            var rangeLabel = from == to ? $"{selected[0].Label} {selected[0].BsYear}" : $"{selected[0].Label} {selected[0].BsYear} – {selected[^1].Label} {selected[^1].BsYear}";
+            var total = VatReport.Total(rangeLabel, selected);
+            var view = a.Q("view") ?? "summary";
+
+            if (a.Q("export") is { } exportKind)
+            {
+                var s = a.Settings;
+                (string, string)[] meta = [("Fiscal year", VatReport.FiscalYearLabel(fy)), ("Period", rangeLabel),
+                    ("From", Date(a, total.Start)), ("To", Date(a, total.End)), ("PAN/VAT No.", s.PanVatNo)];
+                ReportTable Book(bool sales)
+                {
+                    var rows = a.Read(tx => sales ? VatReport.SalesRegister(tx, total.Start, total.End) : VatReport.PurchaseRegister(tx, total.Start, total.End));
+                    var table = new ReportTable
+                    {
+                        Title = sales ? "Sales Book (VAT)" : "Purchase Book (VAT)", Meta = meta, Landscape = true,
+                        Columns = [new("Date (B.S.)"), new(sales ? "Invoice #" : "Bill #"), new(sales ? "Buyer" : "Supplier", Width: 2), new("PAN", Width: 0.9),
+                            new("Total", true), new("Exempt", true), new("Taxable", true), new("VAT", true)],
+                        Totals = ["", "", "TOTAL", "", F(rows.Sum(r => r.Total)), F(rows.Sum(r => r.Exempt)), F(rows.Sum(r => r.Taxable)), F(rows.Sum(r => r.Vat))],
+                    };
+                    foreach (var r in rows)
+                        table.Add(NepaliDate.Format(r.Date), r.Number, r.Kind == "Expense" ? r.PartyName + " (expense)" : r.PartyName, r.PartyPan,
+                            F(r.Total), F(r.Exempt), F(r.Taxable), F(r.Vat));
+                    return table;
+                }
+                var summary = new ReportTable
+                {
+                    Title = "VAT Report", Meta = meta, Landscape = true,
+                    Summary = [("Sales VAT", F(total.SalesVat)), ("Purchase + expense VAT", F(total.CreditVat)),
+                        (total.NetVat >= 0 ? "VAT payable" : "VAT credit", F(Math.Abs(total.NetVat)))],
+                    Columns = [new("Month"), new("Taxable sales", true), new("Exempt sales", true), new("Sales VAT", true), new("Taxable purchases", true),
+                        new("Exempt purchases", true), new("Purchase VAT", true), new("Expense VAT", true), new("Net VAT", true)],
+                    Totals = ["TOTAL", F(total.SalesTaxable), F(total.SalesExempt), F(total.SalesVat), F(total.PurchaseTaxable), F(total.PurchaseExempt),
+                        F(total.PurchaseVat), F(total.ExpenseVat), F(total.NetVat)],
+                };
+                foreach (var p in selected)
+                    summary.Add($"{p.Label} {p.BsYear}", F(p.SalesTaxable), F(p.SalesExempt), F(p.SalesVat), F(p.PurchaseTaxable), F(p.PurchaseExempt),
+                        F(p.PurchaseVat), F(p.ExpenseVat), F(p.NetVat));
+                // Excel: one workbook with the summary and both books, the chosen view first.
+                if (exportKind == "xlsx")
+                    return Export(a, exportKind, view switch
+                    {
+                        "sales" => new[] { Book(true), summary, Book(false) },
+                        "purchases" => new[] { Book(false), summary, Book(true) },
+                        _ => new[] { summary, Book(true), Book(false) },
+                    });
+                return Export(a, exportKind, view switch { "sales" => Book(true), "purchases" => Book(false), _ => summary });
+            }
+
+            object PeriodJson(VatPeriod p) => new
+            {
+                label = p.Label, bs_year = p.BsYear, bs_month = p.BsMonth, start_date = Json.D(p.Start), end_date = Json.D(p.End),
+                sales_taxable = Json.M(p.SalesTaxable), sales_exempt = Json.M(p.SalesExempt), sales_vat = Json.M(p.SalesVat), sales_total = Json.M(p.SalesTotal),
+                purchase_taxable = Json.M(p.PurchaseTaxable), purchase_exempt = Json.M(p.PurchaseExempt), purchase_vat = Json.M(p.PurchaseVat),
+                expense_taxable = Json.M(p.ExpenseTaxable), expense_vat = Json.M(p.ExpenseVat), credit_vat = Json.M(p.CreditVat), net_vat = Json.M(p.NetVat),
+            };
+            object Register(List<VatRegisterRow> rows) => rows.Select(r => new
+            {
+                id = r.Id, kind = r.Kind, date = Json.D(r.Date), number = r.Number, party_name = r.PartyName, party_pan = r.PartyPan,
+                total = Json.M(r.Total), exempt = Json.M(r.Exempt), taxable = Json.M(r.Taxable), vat = Json.M(r.Vat),
+            }).ToList();
+            List<VatRegisterRow>? register = view switch
+            {
+                "sales" => a.Read(tx => VatReport.SalesRegister(tx, total.Start, total.End)),
+                "purchases" => a.Read(tx => VatReport.PurchaseRegister(tx, total.Start, total.End)),
+                _ => null,
+            };
+            return Api.Ok(new
+            {
+                fiscal_year = fy, fiscal_year_label = VatReport.FiscalYearLabel(fy),
+                fiscal_years = years.Select(y => new { value = y, label = VatReport.FiscalYearLabel(y) }).ToList(),
+                from_month = VatReport.FiscalMonths[from], to_month = VatReport.FiscalMonths[to],
+                months = months.Select(PeriodJson).ToList(), selected = selected.Select(PeriodJson).ToList(), total = PeriodJson(total),
+                view, register = register is null ? null : Register(register),
+            });
+        });
+
         api.MapGet("reports/profit-loss", (HttpContext h) =>
         {
             var a = Api.Of(h);

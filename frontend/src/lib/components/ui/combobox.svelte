@@ -43,15 +43,21 @@
 	let active = $state(0);
 	let loading = $state(false);
 	let input: HTMLInputElement | null = $state(null);
-	let pos = $state({ top: 0, left: 0, width: 0 });
+	let pos = $state<{ top: number | null; bottom: number | null; left: number; width: number; maxHeight: number }>({ top: 0, bottom: null, left: 0, width: 0, maxHeight: 288 });
 	let requestId = 0;
 
-	// The list is position:fixed so it is never clipped by scrollable tables.
+	// The list is position:fixed so it is never clipped by scrollable tables. It always fits inside the
+	// window (opening upward near the bottom), so the item picked with the arrow keys stays in sight.
 	function place() {
 		if (!input) return;
 		const r = input.getBoundingClientRect();
 		const width = Math.max(r.width, Math.min(256, window.innerWidth - 16));
-		pos = { top: r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), width };
+		const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+		const below = window.innerHeight - r.bottom - 12;
+		const above = r.top - 12;
+		pos = below >= 200 || below >= above
+			? { top: r.bottom + 4, bottom: null, left, width, maxHeight: Math.max(120, Math.min(288, below)) }
+			: { top: null, bottom: window.innerHeight - r.top + 4, left, width, maxHeight: Math.max(120, Math.min(288, above)) };
 	}
 
 	async function search(q: string) {
@@ -163,8 +169,8 @@
 		<ul
 			id="{id}-listbox"
 			role="listbox"
-			style="top: {pos.top}px; left: {pos.left}px; width: {pos.width}px"
-			class="fixed z-40 max-h-72 overflow-auto rounded-md border bg-background p-1 text-sm shadow-lg"
+			style="{pos.top !== null ? `top: ${pos.top}px` : `bottom: ${pos.bottom}px`}; left: {pos.left}px; width: {pos.width}px; max-height: {pos.maxHeight}px"
+			class="fixed z-40 overflow-auto rounded-md border bg-background p-1 text-sm shadow-lg"
 		>
 			{#each results as item, i (item.id)}
 				<li

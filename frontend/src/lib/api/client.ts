@@ -149,7 +149,7 @@ export const api = {
 };
 
 /** URL for a file download (CSV/PDF) that reuses the current filters. */
-export function exportUrl(path: string, query: Query, kind: 'csv' | 'pdf', inline = false): string {
+export function exportUrl(path: string, query: Query, kind: 'csv' | 'pdf' | 'xlsx', inline = false): string {
 	return buildUrl(path, { ...query, page: undefined, page_size: undefined, export: kind, inline: inline ? 1 : undefined });
 }
 

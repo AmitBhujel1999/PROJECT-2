@@ -118,7 +118,7 @@ public static class AuthApi
         api.MapPost("auth/password/reset/confirm", IResult () =>
             throw new BusinessError("The reset link is invalid or has expired. Ask an administrator to reset your password.", "INVALID_TOKEN")).WithMetadata(anon);
 
-        // Companies on the login screen, and creating a new one (approved by an admin of an existing company).
+        // Companies on the login screen, and creating a new one (only on the computer running the program).
         api.MapGet("companies", (HttpContext h) =>
         {
             var registry = ApiServer.Companies(h);
@@ -140,13 +140,10 @@ public static class AuthApi
             var registry = ApiServer.Companies(h);
             if (b.Bool("setup") == true)
                 return FirstSetup(h, b, registry.Main, name, adminUsername, adminPassword);
-            var source = registry.Get(b.ReqStr("authorize_company")) ?? throw new BusinessError("Unknown company.", "UNKNOWN_COMPANY");
-            var approver = source.Write(tx => UserService.TryAuthenticate(tx, b.ReqStr("authorize_username"), b.Str("authorize_password") ?? "", h.Connection.RemoteIpAddress?.ToString()));
-            if (approver is not { Role: Role.Admin, IsActive: true })
-            {
-                ApiServer.RecordFailedLogin(h);
-                throw new BusinessError("An admin username and password of the selected company is required.", "INVALID_CREDENTIALS");
-            }
+            // No admin approval: only the computer running the program may add a company, so a phone
+            // or another PC on the network cannot.
+            if (!IsLocal(h))
+                throw new BusinessError("New companies can only be created on the computer running Mero Lekhapal.", "PERMISSION_DENIED", 403);
             var (slug, db) = registry.Create(name);
             try
             {
