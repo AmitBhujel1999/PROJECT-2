@@ -14,12 +14,32 @@
 	import CloudBanner from './cloud-banner.svelte';
 	import GlobalSearch from './global-search.svelte';
 	import DateSystemDialog from './date-system-dialog.svelte';
+	import LedgerDialog from './ledger-dialog.svelte';
+	import CalculatorDialog from './calculator-dialog.svelte';
 	import BottomNav from '$lib/components/mobile/bottom-nav.svelte';
 	import { tableLabels } from '$lib/components/mobile/table-labels';
 
 	let { children }: { children: Snippet } = $props();
 
 	let openMenu = $state<string | null>(null);
+	let ledgerOpen = $state(false);
+	let calcOpen = $state(false);
+	let calcTarget = $state<HTMLInputElement | HTMLTextAreaElement | null>(null);
+
+	/** Function keys that open an entry screen (Tally style). */
+	const ENTRY_KEYS: Record<string, { href: string; perm: string }> = {
+		F5: { href: '/receipts/new', perm: 'receipts.create' },
+		F6: { href: '/payments/new', perm: 'payments.create' },
+		F7: { href: '/journal/new', perm: 'journal.create' },
+		F8: { href: '/sales/new', perm: 'sales.create' },
+		F9: { href: '/purchases/new', perm: 'purchases.create' }
+	};
+
+	function openCalculator() {
+		const el = document.activeElement;
+		calcTarget = el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && ['number', 'text', ''].includes(el.type)) ? el : null;
+		calcOpen = true;
+	}
 
 	const menus = $derived(MENUS.map((m) => ({ ...m, items: filterMenu(m.items, (p) => auth.can(p)) })).filter((m) => m.items.length));
 	// The dashboard keeps its own full-width layout; every other page sits in a window (desktop only).
@@ -105,9 +125,28 @@
 			}
 			return;
 		}
-		if (e.key === 'F5' && !dialogOpen()) {
+		if (e.key === 'F10' && !e.altKey && !e.ctrlKey) {
 			e.preventDefault();
-			window.print();
+			if (!calcOpen && !dialogOpen()) openCalculator();
+			return;
+		}
+		if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') {
+			e.preventDefault();
+			if (!dialogOpen()) ledgerOpen = true;
+			return;
+		}
+		if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'p') {
+			e.preventDefault();
+			if (!dialogOpen()) window.print();
+			return;
+		}
+		const entry = ENTRY_KEYS[e.key];
+		if (entry && !e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+			// Always stop the browser's own use of these keys (F5 reload, F7 caret browsing).
+			e.preventDefault();
+			if (dialogOpen()) return;
+			if (!auth.can(entry.perm)) return;
+			if (page.url.pathname !== entry.href) goto(entry.href);
 		}
 	}
 	/** Sale / purchase entry: F2 saves there. */
@@ -204,12 +243,14 @@
 					<div class="window print-full">
 						<div class="window-body">{@render children()}</div>
 						<div class="window-keys no-print" aria-label="Keyboard shortcuts">
-							<span><b>F2</b> {entryPage ? 'Save' : 'Add'}</span><span><b>F5</b> Print</span><span><b>Esc</b> Back</span><span><b>Alt</b>+letter Menu</span><span><b>Ctrl+K</b> Search</span>
+							<span><b>F2</b> {entryPage ? 'Save' : 'Add'}</span><span><b>F5</b> Receipt</span><span><b>F6</b> Payment</span><span><b>F7</b> Journal</span><span><b>F8</b> Sale</span><span><b>F9</b> Purchase</span><span><b>F10</b> Calculator</span><span><b>Ctrl+L</b> Ledger</span><span><b>Ctrl+P</b> Print</span><span><b>Esc</b> Back</span><span><b>Alt</b>+letter Menu</span><span><b>Ctrl+K</b> Search</span>
 						</div>
 					</div>
 				{/if}
 			</div>
 		</main>
+		<LedgerDialog bind:open={ledgerOpen} />
+		<CalculatorDialog bind:open={calcOpen} target={calcTarget} />
 		<footer class="status-line no-print">
 			<p>
 				{auth.settings?.business_name ?? 'Mero Lekhapal'}{#if auth.settings?.pan_vat_no}{` (PAN ${auth.settings.pan_vat_no})`}{/if}

@@ -9,7 +9,7 @@
 
 	const side = SIDES['VENDOR'];
 	let partyId = $state<number | null>(page.url.searchParams.get('party') ? Number(page.url.searchParams.get('party')) : null);
-	let label = $state('');
+	let label = $state(page.url.searchParams.get('name') ?? '');
 	const title = `${side.label} Ledger`;
 </script>
 

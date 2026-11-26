@@ -71,6 +71,9 @@ public sealed class WebWindow : Window
         // App feel: no Ctrl+wheel / Ctrl+plus or touchpad pinch zoom.
         s.IsZoomControlEnabled = false;
         s.IsPinchZoomEnabled = false;
+        // The app's own shortcuts (F5 receipt, F7 journal, F10 calculator, Ctrl+L ledger, Ctrl+P print) instead of
+        // the browser's (reload, caret browsing, ...). Copy/paste/undo keys keep working.
+        s.AreBrowserAcceleratorKeysEnabled = false;
 #if !DEBUG
         s.AreDevToolsEnabled = false;
 #endif

@@ -5,8 +5,15 @@
 	const keys = [
 		['Alt + C / A / T / D / R / H', 'Open the Company, Administration, Transactions, Display, Reports or Help menu'],
 		['Esc', 'Close the open menu; otherwise go back (or to the Dashboard)'],
-		['F2', 'Add a new record on list pages (new sale, new expense, …)'],
-		['F5', 'Print the current page'],
+		['F2', 'Add a new record on list pages; save on a sale or purchase entry'],
+		['F5', 'New receipt (money received from a customer)'],
+		['F6', 'New payment (money paid to a vendor)'],
+		['F7', 'New journal voucher'],
+		['F8', 'New sale invoice'],
+		['F9', 'New purchase bill'],
+		['F10', 'Calculator: in a number box, Enter puts the result into that box'],
+		['Ctrl + L', 'Party ledger: choose a customer or vendor and a date range'],
+		['Ctrl + P', 'Print the current page'],
 		['Ctrl + K', 'Global search: products, parties, invoices, bills, receipts, payments, expenses'],
 		['Tab / Shift + Tab', 'Move between fields and menu entries']
 	];

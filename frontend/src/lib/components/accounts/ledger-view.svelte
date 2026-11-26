@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { ListState } from '$lib/stores/list.svelte';
 	import { money, date as fmtDate } from '$lib/utilities/format';
 	import type { LedgerEntry, PartyType } from '$lib/types';
@@ -12,10 +13,14 @@
 	let { type, partyId }: { type: PartyType; partyId: number } = $props();
 	const side = $derived(SIDES[type]);
 
-	let start = $state('');
-	let end = $state('');
+	// A date range can come in the address (?start=&end=, e.g. from the Ctrl+L ledger dialog).
+	let start = $state(page.url.searchParams.get('start') ?? '');
+	let end = $state(page.url.searchParams.get('end') ?? '');
 	// svelte-ignore state_referenced_locally
-	const list = new ListState<LedgerEntry>(`${SIDES[type].api}/${partyId}/ledger/`);
+	const list = new ListState<LedgerEntry>(`${SIDES[type].api}/${partyId}/ledger/`, {
+		...(start ? { start_date: start } : {}),
+		...(end ? { end_date: end } : {})
+	});
 	list.load();
 
 	const x = $derived(list.extra as { opening_balance?: string; closing_balance?: string; total_debit?: string; total_credit?: string });
