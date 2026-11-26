@@ -105,7 +105,7 @@ public static class VatReport
                        SUM(CASE WHEN i.tax_rate > 0 THEN i.taxable_amount ELSE 0 END) AS taxable,
                        SUM(CASE WHEN i.tax_rate > 0 THEN 0 ELSE i.taxable_amount END) AS exempt,
                        SUM(i.tax_amount) AS vat
-                FROM {table} d JOIN {items} i ON i.document_id = d.id
+                FROM {table} d JOIN {items} i ON i.document_id = d.id AND i.revision = d.revision
                 WHERE d.status = 'ACTIVE' AND d.date BETWEEN @start AND @end
                 GROUP BY d.date
                 """, new { start, end })
@@ -139,7 +139,7 @@ public static class VatReport
                        SUM(CASE WHEN i.tax_rate > 0 THEN i.taxable_amount ELSE 0 END) AS taxable,
                        SUM(CASE WHEN i.tax_rate > 0 THEN 0 ELSE i.taxable_amount END) AS exempt,
                        SUM(i.tax_amount) AS vat
-                FROM {table} d JOIN parties p ON p.id = d.party_id JOIN {items} i ON i.document_id = d.id
+                FROM {table} d JOIN parties p ON p.id = d.party_id JOIN {items} i ON i.document_id = d.id AND i.revision = d.revision
                 WHERE d.status = 'ACTIVE' AND d.date BETWEEN @start AND @end
                 GROUP BY d.id ORDER BY d.date, d.id
                 """, new { start, end })

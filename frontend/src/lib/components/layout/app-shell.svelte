@@ -111,7 +111,7 @@
 		}
 	}
 	/** Sale / purchase entry: F2 saves there. */
-	const entryPage = $derived(/^\/(sales|purchases)\/new/.test(page.url.pathname));
+	const entryPage = $derived(/^\/(sales|purchases)\/(new|\d+\/edit)/.test(page.url.pathname));
 </script>
 
 <svelte:window onkeydown={onKeydown} onclick={() => (openMenu = null)} />

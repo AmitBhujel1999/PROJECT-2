@@ -60,6 +60,34 @@ public class TradeTests : IDisposable
     }
 
     [Fact]
+    public void SameVendorBillNumberCannotBeEnteredTwice()
+    {
+        var p = _t.Product(cost: 100);
+        var vendor = _t.Vendor();
+        DocumentInput Bill(long partyId, string billNo) => new()
+        {
+            PartyId = partyId, Date = D(2026, 9, 1), VendorBillNumber = billNo, Items = [Item(p, 1, 100)],
+        };
+        var first = Save(TradeKind.Purchase, Bill(vendor.Id, "INV-55")).Document;
+
+        var ex = Assert.Throws<ValidationError>(() => Save(TradeKind.Purchase, Bill(vendor.Id, " inv-55 ")));
+        Assert.Equal("vendor_bill_number", ex.Field);
+        Assert.Contains(first.Number, ex.Message);
+        Assert.Equal(1, Count(TradeKind.Purchase)); // nothing saved, no number used
+
+        // Another vendor may use the same number; blank numbers are never checked.
+        var other = _t.Write(tx => Accounting.Core.Parties.PartyService.Create(tx, _t.Admin, Accounting.Core.Parties.PartyType.Vendor,
+            new Accounting.Core.Parties.PartyInput { Name = "XYZ Traders" }));
+        Save(TradeKind.Purchase, Bill(other.Id, "INV-55"));
+        Save(TradeKind.Purchase, Bill(vendor.Id, ""));
+        Save(TradeKind.Purchase, Bill(vendor.Id, ""));
+
+        // After cancelling the wrong entry the bill can be entered again.
+        Cancel(TradeKind.Purchase, first.Id, "Entered twice");
+        Save(TradeKind.Purchase, Bill(vendor.Id, "INV-55"));
+    }
+
+    [Fact]
     public void PurchaseInvoiceLevelDiscount()
     {
         TradeDocument d = Save(TradeKind.Purchase, new DocumentInput

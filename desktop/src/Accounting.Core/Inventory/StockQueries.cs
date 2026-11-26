@@ -38,9 +38,9 @@ public static class StockQueries
         """
         WITH totals AS (
             SELECT p.*,
-                COALESCE(SUM(CASE WHEN m.transaction_type = 'PURCHASE' AND in_period THEN m.quantity_in END), 0)
+                COALESCE(SUM(CASE WHEN m.transaction_type = 'PURCHASE' AND in_period THEN m.quantity_in - m.quantity_out END), 0)
               - COALESCE(SUM(CASE WHEN m.transaction_type = 'PURCHASE_CANCEL' AND in_period THEN m.quantity_out END), 0) AS total_purchased,
-                COALESCE(SUM(CASE WHEN m.transaction_type = 'SALE' AND in_period THEN m.quantity_out END), 0)
+                COALESCE(SUM(CASE WHEN m.transaction_type = 'SALE' AND in_period THEN m.quantity_out - m.quantity_in END), 0)
               - COALESCE(SUM(CASE WHEN m.transaction_type = 'SALE_CANCEL' AND in_period THEN m.quantity_in END), 0) AS total_sold,
                 COALESCE(SUM(CASE WHEN m.transaction_type = 'ADJUSTMENT' AND in_period THEN m.quantity_in - m.quantity_out END), 0) AS total_adjusted,
                 COALESCE(SUM(m.quantity_in - m.quantity_out), 0) AS current_stock

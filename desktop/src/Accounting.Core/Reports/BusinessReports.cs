@@ -73,7 +73,7 @@ public static class BusinessReports
                 """
                 SELECT i.product_id, p.sku_code, p.name, p.unit, SUM(i.quantity) AS quantity, SUM(i.taxable_amount) AS sales
                 FROM sale_items i
-                JOIN sales s ON s.id = i.document_id AND s.status = 'ACTIVE'
+                JOIN sales s ON s.id = i.document_id AND s.status = 'ACTIVE' AND i.revision = s.revision
                 JOIN products p ON p.id = i.product_id
                 WHERE s.date <= @end AND (@start IS NULL OR s.date >= @start)
                   AND (@search IS NULL OR p.name LIKE @search OR p.sku_code LIKE @search)
@@ -113,7 +113,7 @@ public static class BusinessReports
     {
         var docs = TradeService.List(tx, kind, ForReport(filter), page);
         var ids = docs.Results.Select(d => d.Id).ToList();
-        var counts = tx.Rows($"SELECT document_id, COUNT(*) AS n, SUM(quantity) AS q FROM {kind.ItemsTable} WHERE document_id IN @ids GROUP BY document_id", new { ids })
+        var counts = tx.Rows($"SELECT document_id, COUNT(*) AS n, SUM(quantity) AS q FROM {kind.ItemsTable} i WHERE document_id IN @ids AND i.revision = (SELECT revision FROM {kind.Table} WHERE id = i.document_id) GROUP BY document_id", new { ids })
             .ToDictionary(r => r.Long("document_id"), r => ((int)r.Long("n"), r.Qty("q")));
         return new Page<TradeReportRow>(docs.Results.Select(d => new TradeReportRow(d, counts.GetValueOrDefault(d.Id).Item1, counts.GetValueOrDefault(d.Id).Item2)).ToList(),
             docs.Count, docs.PageNumber, docs.PageSize);
@@ -224,7 +224,7 @@ public static class BusinessReports
         var top = tx.Rows(
                 """
                 SELECT i.product_id, p.name, p.sku_code, SUM(i.quantity) AS qty, SUM(i.taxable_amount) AS amount
-                FROM sale_items i JOIN sales d ON d.id = i.document_id JOIN products p ON p.id = i.product_id
+                FROM sale_items i JOIN sales d ON d.id = i.document_id AND i.revision = d.revision JOIN products p ON p.id = i.product_id
                 WHERE d.status = 'ACTIVE' AND d.date BETWEEN @s AND @e
                 GROUP BY i.product_id ORDER BY amount DESC LIMIT 10
                 """, new { s, e })

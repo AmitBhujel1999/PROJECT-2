@@ -410,6 +410,19 @@ internal static class Schema
         ALTER TABLE products ADD COLUMN purchase_discount_type TEXT CHECK (purchase_discount_type IS NULL OR purchase_discount_type IN ('PERCENTAGE', 'FIXED'));
         ALTER TABLE products ADD COLUMN purchase_discount_value INTEGER NOT NULL DEFAULT 0 CHECK (purchase_discount_value >= 0);
         """,
+
+        // 9: editing saved sales and purchases. An edit adds a new set of lines (revision + 1) and keeps the old
+        // lines as history; only lines of the document's current revision count.
+        """
+        ALTER TABLE sales ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE sales ADD COLUMN edited_at TEXT;
+        ALTER TABLE sale_items ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE purchases ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE purchases ADD COLUMN edited_at TEXT;
+        ALTER TABLE purchase_items ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX sale_items_document_revision ON sale_items (document_id, revision);
+        CREATE INDEX purchase_items_document_revision ON purchase_items (document_id, revision);
+        """,
     ];
 
     private const string Now = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";

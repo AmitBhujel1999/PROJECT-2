@@ -116,6 +116,9 @@ public sealed record TradeDocument
     public string CreatedByName { get; init; } = "";
     public long? CancelledBy { get; init; }
     public DateTime CreatedAt { get; init; }
+    /// <summary>0 = as first saved; each edit adds 1.</summary>
+    public int Revision { get; init; }
+    public DateTime? EditedAt { get; init; }
     public IReadOnlyList<TradeLine> Lines { get; init; } = [];
 
     public bool IsCancelled => Status == DocumentStatus.Cancelled;

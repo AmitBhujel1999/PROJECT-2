@@ -207,6 +207,37 @@ public static class PartyAccounts
         RefreshDocument(tx, cfg, doc.Id);
     }
 
+    /// <summary>
+    /// After an invoice/bill is edited: payments stay allocated up to the new total (oldest first); any excess,
+    /// or everything when the party changed, is voided and becomes an advance. Returns the amount released.
+    /// </summary>
+    internal static decimal DocumentEdited(Tx tx, Actor actor, AccountConfig cfg, TradeDocument doc, bool partyChanged)
+    {
+        var allocs = tx.Rows($"SELECT id, payment_id, amount FROM {cfg.AllocationTable} WHERE document_id = @id AND is_active = 1 ORDER BY id",
+            new { id = doc.Id }).ToList();
+        var keep = partyChanged ? 0 : Money.ToPaisa(doc.TotalAmount);
+        long released = 0;
+        foreach (var a in allocs)
+        {
+            var amount = a.Long("amount");
+            var kept = Math.Min(amount, keep);
+            keep -= kept;
+            if (kept == amount)
+                continue;
+            Void(tx, actor, cfg, a.Long("id"), $"{doc.Number} edited");
+            if (kept > 0)
+                tx.Insert(
+                    $"""
+                    INSERT INTO {cfg.AllocationTable} (payment_id, document_id, amount, date, created_by)
+                    SELECT payment_id, document_id, @kept, date, @UserId FROM {cfg.AllocationTable} WHERE id = @id
+                    """, new { id = a.Long("id"), kept, actor.UserId });
+            released += amount - kept;
+            RefreshPayment(tx, cfg, a.Long("payment_id"));
+        }
+        RefreshDocument(tx, cfg, doc.Id);
+        return Money.FromPaisa(released);
+    }
+
     public static PartyPayment CancelPayment(Tx tx, Actor actor, AccountConfig cfg, long paymentId, string reason)
     {
         Permissions.Require(actor, cfg.Permission + ".cancel");

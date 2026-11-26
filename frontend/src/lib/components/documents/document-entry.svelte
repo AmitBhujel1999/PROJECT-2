@@ -21,18 +21,22 @@
 	import PartyPicker from '$lib/components/parties/party-picker.svelte';
 	import ProductFormDialog from '$lib/components/products/product-form-dialog.svelte';
 	import { phone } from '$lib/stores/viewport.svelte';
+	import { useQueryClient } from '@tanstack/svelte-query';
 
 	/**
 	 * Sales invoice / purchase bill entry. The browser only collects inputs;
 	 * every amount shown is calculated by Django (/calculate/ preview) and
 	 * recalculated again on save. Nothing here is authoritative.
 	 */
-	let { kind }: { kind: 'sale' | 'purchase' } = $props();
+	let { kind, editId = null }: { kind: 'sale' | 'purchase'; editId?: number | null } = $props();
+	// svelte-ignore state_referenced_locally
+	const editing = editId !== null;
 
 	const isSale = $derived(kind === 'sale');
 	const apiPath = $derived(isSale ? 'sales' : 'purchases');
 	const partyType = $derived(isSale ? 'CUSTOMER' : 'VENDOR');
 	const canOverrideDue = $derived(auth.can('documents.override_due_date'));
+	const queryClient = useQueryClient();
 
 	interface Row {
 		key: number;
@@ -118,10 +122,66 @@
 	let errors = $state<Record<string, string>>({});
 	let stockErrorProduct = $state<number | null>(null);
 
+	// Editing a saved document: load it into the form. Its own quantities count as available stock again.
+	let editNumber = $state('');
+	let editPaid = $state('0');
+	let editLoaded = $state(!editing);
+	let ownQty = $state<Record<number, number>>({});
+	async function loadForEdit(id: number) {
+		try {
+			const d = await api.get<TradeDoc>(`${isSale ? 'sales' : 'purchases'}/${id}/`);
+			if (d.status !== 'ACTIVE') {
+				toast.error('✕ A cancelled document cannot be edited.');
+				await goto(`/${isSale ? 'sales' : 'purchases'}/${id}`);
+				return;
+			}
+			editNumber = (isSale ? d.invoice_number : d.bill_number) ?? '';
+			editPaid = d.amount_paid;
+			partyId = (isSale ? d.customer : d.vendor) ?? null;
+			partyLabel = (isSale ? d.customer_name : d.vendor_name) ?? '';
+			date = d.date;
+			dueDate = d.due_date;
+			dueTouched = true;
+			vendorBillNumber = d.vendor_bill_number ?? '';
+			invDiscountType = d.discount_type ?? '';
+			invDiscountValue = d.discount_type ? String(Number(d.discount_value)) : '';
+			notes = d.notes ?? '';
+			const own: Record<number, number> = {};
+			rows = (d.items ?? []).map((l) => {
+				own[l.product] = (own[l.product] ?? 0) + Number(l.quantity);
+				return {
+					...newRow(),
+					product: l.product,
+					label: `${l.product_name} (${l.sku_code})`,
+					unit: l.unit,
+					quantity: String(Number(l.quantity)),
+					unit_price: (isSale ? l.unit_price : l.unit_cost) ?? '',
+					discount_type: l.discount_type ?? '',
+					discount_value: l.discount_type ? String(Number(l.discount_value)) : ''
+				};
+			});
+			rows.push(newRow());
+			ownQty = own;
+			api.get<Party>(`${isSale ? 'customers' : 'vendors'}/${partyId}/`).then((p) => (creditDays = p.credit_days ?? 0)).catch(() => {});
+			editLoaded = true;
+			preview();
+		} catch (err) {
+			toast.error(`✕ ${err instanceof ApiError ? err.message : 'Could not open the document.'}`);
+		}
+	}
+	// svelte-ignore state_referenced_locally
+	if (editing) loadForEdit(editId!);
+
+	/** Stock that can be used for a row: on an edit the document's own old quantity is given back first. */
+	function usable(row: Row, stock: string | null | undefined): string | null {
+		if (stock === null || stock === undefined) return null;
+		return editing && isSale && row.product ? String(Number(stock) + (ownQty[row.product] ?? 0)) : stock;
+	}
+
 	// Preselect a party from ?party=
 	$effect(() => {
 		const pid = page.url.searchParams.get('party');
-		if (pid && !partyId) {
+		if (pid && !partyId && !editing) {
 			api.get<Party>(`${isSale ? 'customers' : 'vendors'}/${pid}/`).then(selectParty).catch(() => {});
 		}
 	});
@@ -322,10 +382,17 @@
 		}
 		saving = true;
 		try {
-			const res = await api.post<TradeDoc>(`${apiPath}/`, payload());
+			const body = payload();
+			if (editing) delete body.payment;
+			const res = editing ? await api.put<TradeDoc>(`${apiPath}/${editId}/`, body) : await api.post<TradeDoc>(`${apiPath}/`, body);
 			const doc = res.data;
 			for (const w of doc.warnings ?? []) toast.warning(`⚠ ${w}`);
-			if (action === 'save' && continueEntry) {
+			if (editing) {
+				queryClient.setQueryData([apiPath, editId], doc);
+				queryClient.setQueryData([apiPath, String(editId)], doc);
+				queryClient.invalidateQueries({ queryKey: [apiPath] });
+			}
+			if (action === 'save' && continueEntry && !editing) {
 				savedCount++;
 				toast.success(`✓ ${doc.invoice_number ?? doc.bill_number ?? "Bill"} saved: ${doc.customer_name ?? doc.vendor_name ?? ""}, ${auth.currency} ${money(doc.total_amount)}. Enter the next ${isSale ? 'sale' : 'bill'}.`);
 				resetForNext();
@@ -372,10 +439,14 @@
 <svelte:window onkeydown={onKeydown} />
 
 <PageHeader
-	title={isSale ? 'New sale' : 'New purchase'}
-	description="Invoice number is assigned when saved. Shortcuts: Ctrl+S save · Alt+N new row."
-	back={{ href: `/${apiPath}`, label: isSale ? 'Sales' : 'Purchases' }}
+	title={editing ? `Edit ${isSale ? 'invoice' : 'bill'} ${editNumber}` : isSale ? 'New sale' : 'New purchase'}
+	description={editing ? 'Change anything and save. The number and payments stay; stock is corrected.' : 'Invoice number is assigned when saved. Shortcuts: Ctrl+S save · Alt+N new row.'}
+	back={editing ? { href: `/${apiPath}/${editId}`, label: editNumber || 'Back' } : { href: `/${apiPath}`, label: isSale ? 'Sales' : 'Purchases' }}
 />
+
+{#if !editLoaded}
+	<div class="flex justify-center p-10"><Spinner /></div>
+{:else}
 
 <div class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_22rem] [&>*]:min-w-0">
 	<div class="grid gap-4 [&>*]:min-w-0">
@@ -385,7 +456,7 @@
 					<PartyPicker type={partyType} id="party" bind:value={partyId} bind:label={partyLabel} invalid={!!errors.party} onSelect={selectParty} />
 				</Field>
 				<Field label={isSale ? 'Invoice no.' : 'Bill no.'} for="doc-no">
-					<Input id="doc-no" value={isSale ? 'INV-auto' : 'BILL-auto'} disabled />
+					<Input id="doc-no" value={editing ? editNumber : isSale ? 'INV-auto' : 'BILL-auto'} disabled />
 				</Field>
 				{#if !isSale}
 					<Field label="Vendor's bill no." for="vendor-bill" error={errors.vendor_bill_number}>
@@ -412,7 +483,7 @@
 				<div class="grid gap-2 bg-muted/50 p-2" data-testid="entry-items">
 					{#each rows as row, i (row.key)}
 						{@const ln = lineFor(row)}
-						{@const stock = ln?.available_stock ?? row.stock}
+						{@const stock = usable(row, ln?.available_stock ?? row.stock)}
 						{@const short = isSale && row.product && stock !== null && Number(row.quantity) > Number(stock)}
 						<div class="rounded-xl border bg-background p-2.5 shadow-xs" class:border-red-400={stockErrorProduct === row.product && row.product !== null}>
 							<div class="flex items-start gap-2">
@@ -490,7 +561,7 @@
 					<tbody>
 						{#each rows as row, i (row.key)}
 							{@const ln = lineFor(row)}
-							{@const stock = ln?.available_stock ?? row.stock}
+							{@const stock = usable(row, ln?.available_stock ?? row.stock)}
 							{@const short = isSale && row.product && stock !== null && Number(row.quantity) > Number(stock)}
 							<tr class:bg-red-50={stockErrorProduct === row.product && row.product !== null}>
 								<td class="text-muted-foreground">{i + 1}</td>
@@ -579,6 +650,12 @@
 			<p class="mt-2 text-[11px] text-muted-foreground">Calculated by the server; recalculated again when saved.</p>
 		</Card>
 
+		{#if editing}
+		<Card title="Payment">
+			<p class="text-sm">Paid so far: <span class="font-semibold tabular-nums">{auth.currency} {money(editPaid)}</span></p>
+			<p class="mt-1 text-xs text-muted-foreground">Payments stay on this {isSale ? 'invoice' : 'bill'} up to the new total; anything above it becomes an advance. Record more from the {isSale ? 'invoice' : 'bill'} page.</p>
+		</Card>
+		{:else}
 		<Card title="Payment">
 			<div class="grid gap-3">
 				<Field label="Payment status" for="pay-status">
@@ -597,9 +674,10 @@
 				{/if}
 			</div>
 		</Card>
+		{/if}
 
 		{#if phone.current}
-			<label class="flex items-center gap-2 px-1 text-sm">
+			<label class="flex items-center gap-2 px-1 text-sm" class:hidden={editing}>
 				<input type="checkbox" checked={continueEntry} onchange={(e) => setContinue(e.currentTarget.checked)} />After saving, start the next {isSale ? 'sale' : 'bill'}
 			</label>
 			<!-- Phone: total and save stay at the bottom of the screen -->
@@ -609,16 +687,16 @@
 					<p class="text-[11px] text-muted-foreground">Total ({auth.currency}){#if previewing} · updating…{/if}</p>
 					<p class="text-lg font-bold tabular-nums">{money(totals?.total_amount ?? '0')}</p>
 				</div>
-				<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc" data-shortcut="save"><Save />Save {isSale ? 'sale' : 'purchase'}</Button>
+				<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc" data-shortcut="save"><Save />{editing ? 'Save changes' : `Save ${isSale ? 'sale' : 'purchase'}`}</Button>
 			</div>
 		{:else}
 		<div class="grid gap-2">
-			<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc" data-shortcut="save"><Save />Save {isSale ? 'sale' : 'purchase'} <span class="text-xs opacity-70">(F2)</span></Button>
+			<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc" data-shortcut="save"><Save />{editing ? 'Save changes' : `Save ${isSale ? 'sale' : 'purchase'}`} <span class="text-xs opacity-70">(F2)</span></Button>
 			<div class="grid grid-cols-2 gap-2">
 				<Button variant="outline" disabled={saving} onclick={() => save('print')} data-testid="save-print"><Printer />Save & Print</Button>
 				<Button variant="outline" disabled={saving} onclick={() => save('pdf')} data-testid="save-pdf"><FileDown />Save & PDF</Button>
 			</div>
-			<label class="flex items-start gap-2 rounded-md border bg-card px-3 py-2 text-sm">
+			<label class="flex items-start gap-2 rounded-md border bg-card px-3 py-2 text-sm" class:hidden={editing}>
 				<input type="checkbox" checked={continueEntry} onchange={(e) => setContinue(e.currentTarget.checked)} class="mt-0.5" data-testid="continue-entry" />
 				<span>After saving, start the next {isSale ? 'sale' : 'bill'}
 					<span class="block text-xs text-muted-foreground">For entering many {isSale ? 'sales' : 'bills'} quickly.{#if savedCount}&nbsp;{savedCount} saved so far.{/if}</span></span>
@@ -627,5 +705,6 @@
 		{/if}
 	</div>
 </div>
+{/if}
 
 <ProductFormDialog bind:open={newItemOpen} initialName={newItemName} onSaved={onItemCreated} />

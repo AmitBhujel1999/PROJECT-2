@@ -76,6 +76,8 @@ public static class TradeApi
         data["cancelled_by_name"] = extra.NullableStr("cancelled_by_name");
         data["cancel_reason"] = d.CancelReason;
         data["updated_at"] = Json.T(extra.Timestamp("updated_at"));
+        data["revision"] = d.Revision;
+        data["edited_at"] = Json.T(d.EditedAt);
         var cfg = AccountConfig.For(kind);
         data["allocations"] = PartyAccounts.AllocationsForDocument(tx, cfg, id).Select(a => new Dictionary<string, object?>
         {
@@ -195,6 +197,16 @@ public static class TradeApi
                 if (kind.IsSale)
                     data["warnings"] = result.Warnings;
                 return Api.Created(data, kind.IsSale ? $"Sale {result.Document.Number} created successfully." : $"Purchase {result.Document.Number} recorded successfully.");
+            });
+
+            api.MapPut($"{route}/{{id:long}}", async (HttpContext h, long id) =>
+            {
+                var a = Api.Of(h);
+                var input = Input(await a.BodyAsync(), preview: false);
+                var result = a.Write((tx, actor) => TradeService.Update(tx, actor, kind, id, input));
+                var data = a.Read(tx => DetailJson(tx, kind, id));
+                data["warnings"] = result.Warnings;
+                return Api.Ok(data, $"{kind.Label} {result.Document.Number} updated.");
             });
 
             api.MapPost($"{route}/calculate", async (HttpContext h) =>

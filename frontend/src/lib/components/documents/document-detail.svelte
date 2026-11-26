@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
-	import { Printer, FileDown, Ban, HandCoins, Eye } from '@lucide/svelte';
+	import { Printer, FileDown, Ban, HandCoins, Eye, Pencil } from '@lucide/svelte';
+	import { cloudMode } from '$lib/cloud/cloud';
 	import { api } from '$lib/api/client';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
@@ -79,6 +80,9 @@
 			{#if d.status === 'ACTIVE' && Number(d.balance_due) > 0 && auth.can(isSale ? 'receipts.create' : 'payments.create')}
 				<Button variant="outline" href="/{isSale ? 'receipts' : 'payments'}/new?party={isSale ? d.customer : d.vendor}&document={d.id}"><HandCoins />Record {isSale ? 'receipt' : 'payment'}</Button>
 			{/if}
+			{#if d.status === 'ACTIVE' && !cloudMode && auth.can(isSale ? 'sales.edit' : 'purchases.edit')}
+				<Button variant="outline" href="/{path}/{d.id}/edit" data-testid="edit-doc"><Pencil />Edit</Button>
+			{/if}
 			{#if d.status === 'ACTIVE' && auth.can(isSale ? 'sales.cancel' : 'purchases.cancel')}
 				<Button variant="destructive" onclick={() => (cancelOpen = true)}><Ban />Cancel</Button>
 			{/if}
@@ -92,6 +96,10 @@
 			{:else if d.pending_status === 'booked'}Booked on the computer.
 			{:else}Could not be booked on the computer: {d.pending_message} Ask the shop to fix it and press Try again under Phone Anywhere.{/if}
 		</p>
+	{/if}
+
+	{#if d.status === 'ACTIVE' && Number(d.revision ?? 0) > 0}
+		<p class="mb-4 rounded-md border px-4 py-2 text-sm text-muted-foreground">Edited {dateTime(d.edited_at as string)}{Number(d.revision) > 1 ? ` (${d.revision} times)` : ''}. The earlier version is kept in the audit log.</p>
 	{/if}
 
 	{#if d.status === 'CANCELLED'}

@@ -119,6 +119,28 @@ public static class TradeService
         return number;
     }
 
+    /// <summary>
+    /// A vendor's bill number may be entered only once per vendor (ignoring case and spaces at the ends),
+    /// so the same paper bill cannot be booked twice. Cancelled bills do not count, so a bill can be re-entered
+    /// after cancelling a wrong entry. A blank number is not checked.
+    /// </summary>
+    private static void RejectDuplicateVendorBill(Tx tx, Party vendor, string vendorBillNumber, long? exceptId = null)
+    {
+        var billNo = vendorBillNumber.Trim();
+        if (billNo.Length == 0)
+            return;
+        var existing = tx.Rows(
+            """
+            SELECT number, date FROM purchases
+            WHERE party_id = @partyId AND status = 'ACTIVE' AND lower(trim(vendor_bill_number)) = lower(@billNo)
+              AND (@exceptId IS NULL OR id <> @exceptId)
+            ORDER BY id LIMIT 1
+            """, new { partyId = vendor.Id, billNo, exceptId }).FirstOrDefault();
+        if (existing is not null)
+            throw new ValidationError("vendor_bill_number",
+                $"Bill {billNo} from {vendor.Name} is already entered as {existing.Str("number")}.");
+    }
+
     /// <summary>Save an invoice or bill. Warnings list products that sank to or below their reorder level (sales).</summary>
     public static SaveResult Create(Tx tx, Actor actor, TradeKind kind, DocumentInput input)
     {
@@ -126,6 +148,8 @@ public static class TradeService
         tx.RequireWrite();
         Validate(input, preview: false);
         var party = ActiveParty(tx, kind, input.PartyId!.Value);
+        if (!kind.IsSale)
+            RejectDuplicateVendorBill(tx, party, input.VendorBillNumber);
         var products = ActiveProducts(tx, kind, input.Items);
         if (kind.IsSale)
             InventoryService.CheckAvailability(tx, Requirements(input), input.Date);
@@ -146,35 +170,126 @@ public static class TradeService
                 discountAmount = Money.ToPaisa(totals.DiscountAmount), taxable = Money.ToPaisa(totals.TaxableAmount),
                 tax = Money.ToPaisa(totals.TaxAmount), total = Money.ToPaisa(totals.TotalAmount), notes = input.Notes.Trim(), actor.UserId,
             });
+        InsertLines(tx, actor, kind, id, number, party, input.Date, totals, revision: 0);
+        if (input.Payment is { } payment)
+            PartyAccounts.PayOnCreation(tx, actor, AccountConfig.For(kind), Get(tx, kind, id), payment);
+        var doc = Get(tx, kind, id);
+        AuditLog.Record(tx, actor, AuditAction.Create, kind.ModelName, id, number, after: AuditLog.Snapshot(doc));
+        return new SaveResult(doc, kind.IsSale ? StockWarnings(tx, products.Values) : []);
+    }
+
+    /// <summary>Lines of one revision, each posting its stock movement.</summary>
+    private static void InsertLines(Tx tx, Actor actor, TradeKind kind, long id, string number, Party party, DateOnly date,
+        DocumentTotals totals, int revision)
+    {
         foreach (var line in totals.Lines)
         {
             var product = (Product)line.Ref!;
             tx.Execute(
                 $"""
-                INSERT INTO {kind.ItemsTable} (document_id, product_id, quantity, unit_price, gross_amount, discount_type, discount_value,
+                INSERT INTO {kind.ItemsTable} (document_id, revision, product_id, quantity, unit_price, gross_amount, discount_type, discount_value,
                     discount_amount, invoice_discount_share, taxable_amount, tax_rate, tax_amount, line_total)
-                VALUES (@id, @productId, @quantity, @unitPrice, @gross, @discountType, @discountValue, @discountAmount, @share,
+                VALUES (@id, @revision, @productId, @quantity, @unitPrice, @gross, @discountType, @discountValue, @discountAmount, @share,
                     @taxable, @taxRate, @tax, @total)
                 """, new
                 {
-                    id, productId = product.Id, quantity = Money.ToMilli(line.Quantity), unitPrice = Money.ToPaisa(line.UnitPrice),
+                    id, revision, productId = product.Id, quantity = Money.ToMilli(line.Quantity), unitPrice = Money.ToPaisa(line.UnitPrice),
                     gross = Money.ToPaisa(line.GrossAmount), discountType = line.DiscountType.ToCode(),
                     discountValue = Money.ToPaisa(line.DiscountValue), discountAmount = Money.ToPaisa(line.DiscountAmount),
                     share = Money.ToPaisa(line.InvoiceDiscountShare), taxable = Money.ToPaisa(line.TaxableAmount),
                     taxRate = Money.ToPaisa(line.TaxRate), tax = Money.ToPaisa(line.TaxAmount), total = Money.ToPaisa(line.Total),
                 });
             // Purchases carry the net landed cost per unit (after all discounts, excluding recoverable VAT).
-            InventoryService.PostMovement(tx, actor, product, input.Date, kind.Movement,
+            InventoryService.PostMovement(tx, actor, product, date, kind.Movement,
                 quantityIn: kind.IsSale ? 0 : line.Quantity, quantityOut: kind.IsSale ? line.Quantity : 0,
                 referenceType: kind.ReferenceType, referenceId: id, referenceNumber: number,
                 unitCost: kind.IsSale ? product.PurchasePrice : Money.Round(line.TaxableAmount / line.Quantity),
                 notes: kind.IsSale ? $"Sale to {party.Name}" : $"Purchase from {party.Name}");
         }
-        if (input.Payment is { } payment)
-            PartyAccounts.PayOnCreation(tx, actor, AccountConfig.For(kind), Get(tx, kind, id), payment);
-        var doc = Get(tx, kind, id);
-        AuditLog.Record(tx, actor, AuditAction.Create, kind.ModelName, id, number, after: AuditLog.Snapshot(doc));
-        return new SaveResult(doc, kind.IsSale ? StockWarnings(tx, products.Values) : []);
+    }
+
+    /// <summary>
+    /// Change a saved invoice or bill (party, date, lines, discount, notes) keeping its number and payments.
+    /// The old lines stay in the database as history (an earlier revision); their stock is taken back with
+    /// ledger rows on the old date and the new lines post on the new date, so stock and cost reports show only
+    /// the corrected bill. Payments stay allocated as far as the new total allows; the rest, or all of it when
+    /// the party changes, becomes an advance. A payment sent with the edit is ignored (record a payment instead).
+    /// </summary>
+    public static SaveResult Update(Tx tx, Actor actor, TradeKind kind, long id, DocumentInput input)
+    {
+        Permissions.Require(actor, kind.Permission + ".edit");
+        tx.RequireWrite();
+        var before = Get(tx, kind, id);
+        if (before.IsCancelled)
+            throw new BusinessError($"{before.Number} is cancelled and cannot be edited.", "CANCELLED");
+        input = input with { Payment = null, Number = null };
+        Validate(input, preview: false);
+        var party = ActiveParty(tx, kind, input.PartyId!.Value);
+        if (!kind.IsSale)
+            RejectDuplicateVendorBill(tx, party, input.VendorBillNumber, exceptId: id);
+        var products = ActiveProducts(tx, kind, input.Items);
+        var totals = BuildTotals(kind, input, products);
+        var dueDate = input.DueDate == before.DueDate && input.Date == before.Date && party.Id == before.PartyId
+            ? before.DueDate
+            : ResolveDueDate(actor, input.Date, input.DueDate, party.CreditDays);
+        var revision = before.Revision + 1;
+
+        // A sale gives its old stock back first; a purchase takes its new stock in first, so a bill whose goods
+        // were partly sold can still be corrected as long as the new quantities cover them.
+        if (kind.IsSale)
+        {
+            ReverseLines(tx, actor, kind, before);
+            InventoryService.CheckAvailability(tx, Requirements(input), input.Date);
+        }
+        tx.Execute(
+            $"""
+            UPDATE {kind.Table} SET party_id = @partyId, {(kind.IsSale ? "" : "vendor_bill_number = @vendorBillNumber, ")}date = @date,
+                due_date = @dueDate, subtotal = @subtotal, item_discount_total = @itemDiscounts, discount_type = @discountType,
+                discount_value = @discountValue, discount_amount = @discountAmount, taxable_amount = @taxable, tax_amount = @tax,
+                total_amount = @total, amount_paid = MIN(amount_paid, @total), notes = @notes, revision = @revision,
+                edited_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE id = @id
+            """, new
+            {
+                id, partyId = party.Id, vendorBillNumber = input.VendorBillNumber.Trim(), date = input.Date, dueDate,
+                subtotal = Money.ToPaisa(totals.Subtotal), itemDiscounts = Money.ToPaisa(totals.ItemDiscountTotal),
+                discountType = totals.DiscountType.ToCode(), discountValue = Money.ToPaisa(totals.DiscountValue),
+                discountAmount = Money.ToPaisa(totals.DiscountAmount), taxable = Money.ToPaisa(totals.TaxableAmount),
+                tax = Money.ToPaisa(totals.TaxAmount), total = Money.ToPaisa(totals.TotalAmount), notes = input.Notes.Trim(), revision,
+            });
+        InsertLines(tx, actor, kind, id, before.Number, party, input.Date, totals, revision);
+        if (!kind.IsSale)
+            ReverseLines(tx, actor, kind, before);
+
+        var released = PartyAccounts.DocumentEdited(tx, actor, AccountConfig.For(kind), Get(tx, kind, id), partyChanged: party.Id != before.PartyId);
+        var after = Get(tx, kind, id);
+        AuditLog.Record(tx, actor, AuditAction.Update, kind.ModelName, id, after.Number, AuditLog.Snapshot(before), AuditLog.Snapshot(after));
+        var warnings = kind.IsSale ? StockWarnings(tx, products.Values) : [];
+        if (released > 0)
+            warnings.Insert(0, $"{released:0.00} already paid on {after.Number} is now an advance of {before.PartyName}.");
+        return new SaveResult(after, warnings);
+    }
+
+    /// <summary>Take back the stock of a document's current lines, on the document's own date (used by edits).</summary>
+    private static void ReverseLines(Tx tx, Actor actor, TradeKind kind, TradeDocument doc)
+    {
+        foreach (var line in doc.Lines)
+        {
+            var product = ProductService.Get(tx, line.ProductId);
+            try
+            {
+                InventoryService.PostMovement(tx, actor, product, doc.Date, kind.Movement,
+                    quantityIn: kind.IsSale ? line.Quantity : 0, quantityOut: kind.IsSale ? 0 : line.Quantity,
+                    referenceType: kind.ReferenceType, referenceId: doc.Id, referenceNumber: doc.Number,
+                    unitCost: kind.IsSale ? product.PurchasePrice : Money.Round(line.TaxableAmount / line.Quantity),
+                    notes: $"Edit of {doc.Number}: earlier line removed");
+            }
+            catch (InsufficientStockError err) when (!kind.IsSale)
+            {
+                throw new InsufficientStockError(
+                    $"Cannot reduce {product.Name} on {doc.Number}: that stock has already been used. {err.Message}", err.Details);
+            }
+        }
     }
 
     private static List<string> StockWarnings(Tx tx, IEnumerable<Product> products)
@@ -254,7 +369,9 @@ public static class TradeService
     private static IReadOnlyList<TradeLine> Lines(Tx tx, TradeKind kind, long documentId) =>
         tx.Rows($"""
                  SELECT i.*, p.name AS product_name, p.sku_code, p.hs_code, p.unit FROM {kind.ItemsTable} i
-                 JOIN products p ON p.id = i.product_id WHERE i.document_id = @documentId ORDER BY i.id
+                 JOIN products p ON p.id = i.product_id
+                 WHERE i.document_id = @documentId AND i.revision = (SELECT revision FROM {kind.Table} WHERE id = @documentId)
+                 ORDER BY i.id
                  """, new { documentId })
             .Select(r => new TradeLine
             {
@@ -341,5 +458,7 @@ public static class TradeService
         CreatedByName = r.Str("created_by_name"),
         CancelledBy = r.NullableLong("cancelled_by"),
         CreatedAt = r.Timestamp("created_at"),
+        Revision = (int)r.Long("revision"),
+        EditedAt = r.NullableStr("edited_at") is null ? null : r.Timestamp("edited_at"),
     };
 }
