@@ -69,4 +69,17 @@ test('edit a purchase bill and block a duplicate vendor bill', async ({ page }) 
 	await expect(page.locator('h1:visible')).toContainText(`Bill ${number}`);
 	await expect(page.getByText(/^Edited /)).toBeVisible();
 	await page.screenshot({ path: 'test-results/edit-purchase-detail.png' });
+
+	// A cancelled bill is left out of the vendor ledger unless "Show cancelled" is ticked.
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await page.fill('#confirm-reason', 'Entered by mistake');
+	await page.getByRole('button', { name: 'Cancel document' }).click();
+	await expectToast(page, 'success', `Purchase ${number} cancelled`);
+	const vendorId = await page.locator('a[href^="/vendors/"]').first().getAttribute('href');
+	await page.goto(`/payables/ledger?party=${vendorId!.split('/').pop()}`);
+	await expect(page.getByTestId('ledger-table')).toContainText('No transactions');
+	await page.getByTestId('ledger-show-cancelled').check();
+	await expect(page.getByTestId('ledger-table')).toContainText(number);
+	await expect(page.getByTestId('ledger-table')).toContainText('Cancellation');
+	await page.screenshot({ path: 'test-results/ledger-show-cancelled.png' });
 });

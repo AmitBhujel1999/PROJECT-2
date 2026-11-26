@@ -109,13 +109,35 @@ public class LedgerAgingTests : IDisposable
     {
         var sale = Invoice(500, D(2026, 9, 1));
         _t.Write(tx => TradeService.Cancel(tx, _t.Admin, TradeKind.Sale, sale.Id, "Error"));
-        var data = _t.Read(tx => PartyLedgers.Ledger(tx, R, _t.Customer().Id));
+        // Normal view: the cancelled invoice is left out altogether.
+        var plain = _t.Read(tx => PartyLedgers.Ledger(tx, R, _t.Customer().Id));
+        Assert.Empty(plain.Entries);
+        Assert.Equal(0.00m, plain.ClosingBalance);
+        var data = _t.Read(tx => PartyLedgers.Ledger(tx, R, _t.Customer().Id, includeCancelled: true));
         Assert.Equal(["Invoice", "Invoice Cancellation"], data.Entries.Select(e => e.TransactionType));
         Assert.Equal("Invoice INV-000001 cancelled: Error", data.Entries[1].Description);
         Assert.Equal(0.00m, data.ClosingBalance);
         Assert.Equal(0.00m, Balance(TestDb.Today));
         // Before the cancellation date the invoice was still owed (history is not rewritten)
         Assert.Equal(500.00m, Balance(D(2026, 9, 1)));
+    }
+
+    [Fact]
+    public void CancelledBillLeftOutOfLedgerAndItsOpeningBalance()
+    {
+        var p = _t.Product(tax: 0);
+        var vendorId = _t.Vendor().Id;
+        var wrong = _t.MakePurchase(_t.Vendor(), [Item(p, 5, 100)], D(2026, 9, 1));
+        _t.MakePurchase(_t.Vendor(), [Item(p, 10, 100)], D(2026, 9, 2));
+        _t.Write(tx => TradeService.Cancel(tx, _t.Admin, TradeKind.Purchase, wrong.Id, "Entered twice"));
+        // Period starting after the bill but before it was cancelled (today): still no trace of it.
+        var data = _t.Read(tx => PartyLedgers.Ledger(tx, P, vendorId, D(2026, 9, 2), TestDb.Today));
+        Assert.Equal(0.00m, data.OpeningBalance);
+        Assert.Equal([1000.00m], data.Entries.Select(e => e.Credit));
+        Assert.Equal(1000.00m, data.ClosingBalance);
+        var full = _t.Read(tx => PartyLedgers.Ledger(tx, P, vendorId, D(2026, 9, 2), TestDb.Today, includeCancelled: true));
+        Assert.Equal(500.00m, full.OpeningBalance);
+        Assert.Equal(1000.00m, full.ClosingBalance);
     }
 
     [Fact]
@@ -136,7 +158,8 @@ public class LedgerAgingTests : IDisposable
         Invoice(1000, D(2026, 9, 1));
         var r = Receipt(400, D(2026, 9, 10));
         _t.Write(tx => PartyAccounts.CancelPayment(tx, _t.Admin, R, r.Id, "Bounced"));
-        var data = _t.Read(tx => PartyLedgers.Ledger(tx, R, _t.Customer().Id));
+        Assert.Equal(["Invoice"], _t.Read(tx => PartyLedgers.Ledger(tx, R, _t.Customer().Id)).Entries.Select(e => e.TransactionType));
+        var data = _t.Read(tx => PartyLedgers.Ledger(tx, R, _t.Customer().Id, includeCancelled: true));
         Assert.Equal(["Invoice", "Receipt", "Receipt Cancellation"], data.Entries.Select(e => e.TransactionType));
         Assert.Equal([1000.00m, 600.00m, 1000.00m], data.Entries.Select(e => e.Balance));
         Assert.Equal(600.00m, Balance(D(2026, 9, 26)));

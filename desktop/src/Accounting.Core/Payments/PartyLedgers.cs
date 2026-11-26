@@ -155,14 +155,19 @@ public static class PartyLedgers
             .ToList();
 
     /// <summary>Documents minus payments recognised up to <paramref name="asOf"/> (cancellations reverse on their date), plus journal and opening.</summary>
-    public static decimal BalanceAsOf(Tx tx, AccountConfig cfg, DateOnly asOf, long? partyId = null)
+    /// <remarks>With <paramref name="ignoreCancelled"/> cancelled entries never count, as if never entered (the party ledger's view).</remarks>
+    public static decimal BalanceAsOf(Tx tx, AccountConfig cfg, DateOnly asOf, long? partyId = null, bool ignoreCancelled = false)
     {
-        const string sums =
-            """
-            SELECT COALESCE(SUM(CASE WHEN date <= @asOf THEN {0} END), 0)
-                 - COALESCE(SUM(CASE WHEN date <= @asOf AND status = 'CANCELLED' AND cancelled_on <= @asOf THEN {0} END), 0)
-            FROM {1} WHERE @partyId IS NULL OR party_id = @partyId
-            """;
+        var sums = ignoreCancelled
+            ? """
+              SELECT COALESCE(SUM(CASE WHEN date <= @asOf AND status = 'ACTIVE' THEN {0} END), 0)
+              FROM {1} WHERE @partyId IS NULL OR party_id = @partyId
+              """
+            : """
+              SELECT COALESCE(SUM(CASE WHEN date <= @asOf THEN {0} END), 0)
+                   - COALESCE(SUM(CASE WHEN date <= @asOf AND status = 'CANCELLED' AND cancelled_on <= @asOf THEN {0} END), 0)
+              FROM {1} WHERE @partyId IS NULL OR party_id = @partyId
+              """;
         var docs = tx.Scalar<long>(string.Format(sums, "total_amount", cfg.DocTable), new { asOf, partyId });
         var pays = tx.Scalar<long>(string.Format(sums, "amount", cfg.PaymentTable), new { asOf, partyId });
         var journal = JournalEffect(tx, cfg, asOf, partyId).Values.Sum();
@@ -257,29 +262,35 @@ public static class PartyLedgers
     public sealed record Pending(LedgerEntry Entry, decimal Effect, string Order);
 
     /// <summary>
-    /// Party ledger (statement) from invoices/bills, payments and their cancellations. A cancellation
-    /// appears as a reversal on its own date, so history is never rewritten. Without
-    /// <paramref name="start"/> the ledger starts from the party's opening balance.
+    /// Party ledger (statement) from invoices/bills and payments. Cancelled ones are left out
+    /// (as if never entered) unless <paramref name="includeCancelled"/>: then they show with a reversal
+    /// on the cancellation date, as history happened. Without <paramref name="start"/> the ledger
+    /// starts from the party's opening balance.
     /// </summary>
-    public static PartyLedger Ledger(Tx tx, AccountConfig cfg, long partyId, DateOnly? start = null, DateOnly? end = null)
+    public static PartyLedger Ledger(Tx tx, AccountConfig cfg, long partyId, DateOnly? start = null, DateOnly? end = null,
+        bool includeCancelled = false)
     {
         var endDate = end ?? tx.Today;
         var opening = start is { } s
-            ? BalanceAsOf(tx, cfg, s.AddDays(-1), partyId)
+            ? BalanceAsOf(tx, cfg, s.AddDays(-1), partyId, ignoreCancelled: !includeCancelled)
             : Openings(tx, cfg, partyId).GetValueOrDefault(partyId);
         var args = new { partyId, start, end = endDate };
         const string range = "BETWEEN COALESCE(@start, '0000-01-01') AND @end";
         var entries = new List<Pending>();
 
-        foreach (var r in tx.Rows($"SELECT * FROM {cfg.DocTable} WHERE party_id = @partyId AND date {range}", args))
+        var active = includeCancelled ? "" : " AND status = 'ACTIVE'";
+        foreach (var r in tx.Rows($"SELECT * FROM {cfg.DocTable} WHERE party_id = @partyId AND date {range}{active}", args))
             entries.Add(DocumentEntry(cfg, r, reversal: false));
-        foreach (var r in tx.Rows($"SELECT * FROM {cfg.DocTable} WHERE party_id = @partyId AND status = 'CANCELLED' AND cancelled_on {range}", args))
-            entries.Add(DocumentEntry(cfg, r, reversal: true));
         const string paymentSql = "SELECT p.*, a.name AS account_name FROM {0} p JOIN money_accounts a ON a.id = p.account_id WHERE p.party_id = @partyId AND ";
-        foreach (var r in tx.Rows(string.Format(paymentSql, cfg.PaymentTable) + $"p.date {range}", args))
+        foreach (var r in tx.Rows(string.Format(paymentSql, cfg.PaymentTable) + $"p.date {range}" + (includeCancelled ? "" : " AND p.status = 'ACTIVE'"), args))
             entries.Add(PaymentEntry(cfg, r, reversal: false));
-        foreach (var r in tx.Rows(string.Format(paymentSql, cfg.PaymentTable) + $"p.status = 'CANCELLED' AND p.cancelled_on {range}", args))
-            entries.Add(PaymentEntry(cfg, r, reversal: true));
+        if (includeCancelled)
+        {
+            foreach (var r in tx.Rows($"SELECT * FROM {cfg.DocTable} WHERE party_id = @partyId AND status = 'CANCELLED' AND cancelled_on {range}", args))
+                entries.Add(DocumentEntry(cfg, r, reversal: true));
+            foreach (var r in tx.Rows(string.Format(paymentSql, cfg.PaymentTable) + $"p.status = 'CANCELLED' AND p.cancelled_on {range}", args))
+                entries.Add(PaymentEntry(cfg, r, reversal: true));
+        }
         entries.AddRange(JournalService.PartyLines(tx, cfg, partyId, start, endDate));
 
         var balance = opening;

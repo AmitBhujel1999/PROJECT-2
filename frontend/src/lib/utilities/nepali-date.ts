@@ -112,3 +112,27 @@ export function fiscalYearStart(iso: string): string {
 	const bs = adToBs(iso);
 	return bsToAd({ year: bs.month >= 4 ? bs.year : bs.year - 1, month: 4, day: 1 });
 }
+
+export interface FiscalYear {
+	/** "2083/84" */
+	label: string;
+	/** A.D. ISO dates: 1 Shrawan and the last day of Asar. */
+	start: string;
+	end: string;
+}
+
+/** Nepali fiscal years, newest first: the one containing ``iso`` and ``count - 1`` before it. */
+export function fiscalYears(iso: string, count = 6): FiscalYear[] {
+	const bs = adToBs(iso);
+	const current = bs.month >= 4 ? bs.year : bs.year - 1;
+	const years: FiscalYear[] = [];
+	for (let y = current; y > current - count && y >= BS_MIN_YEAR; y--) {
+		if (y + 1 > BS_MAX_YEAR) continue;
+		const start = bsToAd({ year: y, month: 4, day: 1 });
+		const next = bsToAd({ year: y + 1, month: 4, day: 1 });
+		const end = new Date(`${next}T00:00:00Z`);
+		end.setUTCDate(end.getUTCDate() - 1);
+		years.push({ label: `${y}/${String((y + 1) % 100).padStart(2, '0')}`, start, end: end.toISOString().slice(0, 10) });
+	}
+	return years;
+}

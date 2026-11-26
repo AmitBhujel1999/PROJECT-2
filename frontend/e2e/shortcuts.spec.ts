@@ -41,5 +41,10 @@ test('function key shortcuts, calculator and party ledger', async ({ page }) => 
 	await dlg.getByTestId('ledger-show').click();
 	await expect(page).toHaveURL(/\/payables\/ledger\?party=\d+.*start=/);
 	await expect(page.getByTestId('ledger-table')).toBeVisible();
+	// Current fiscal year is chosen; "All years" clears the dates.
+	await expect(page.getByTestId('ledger-fy')).toHaveValue(/^\d{4}\/\d{2}$/);
+	await page.getByTestId('ledger-fy').selectOption('all');
+	await expect(page.getByTestId('ledger-table')).toBeVisible();
+	await page.getByTestId('ledger-fy').selectOption({ index: 0 });
 	await page.screenshot({ path: 'test-results/shortcut-ledger.png' });
 });

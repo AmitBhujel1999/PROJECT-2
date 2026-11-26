@@ -196,10 +196,11 @@ public static class PaymentsApi
                 var a = Api.Of(h);
                 a.Require("ledgers.view");
                 var party = PartyOf(a, id);
+                var withCancelled = a.Q("include_cancelled") is "1" or "true";
                 var (start, end) = (a.Date("start_date"), a.Date("end_date"));
                 if (a.Q("export") is { } kind)
-                    return ReportsApi.Export(a, kind, a.Read(tx => DocumentPdf.Statement(tx, cfg, id, start, end)));
-                var ledger = a.Read(tx => PartyLedgers.Ledger(tx, cfg, id, start, end));
+                    return ReportsApi.Export(a, kind, a.Read(tx => DocumentPdf.Statement(tx, cfg, id, start, end, withCancelled)));
+                var ledger = a.Read(tx => PartyLedgers.Ledger(tx, cfg, id, start, end, withCancelled));
                 return a.PagedList(ledger.Entries, LedgerEntryJson, new Dictionary<string, object?>
                 {
                     ["party"] = PartyHeader(party), ["opening_balance"] = Json.M(ledger.OpeningBalance), ["closing_balance"] = Json.M(ledger.ClosingBalance),
@@ -213,11 +214,12 @@ public static class PaymentsApi
                 var a = Api.Of(h);
                 a.Require("ledgers.view");
                 var party = PartyOf(a, id);
+                var withCancelled = a.Q("include_cancelled") is "1" or "true";
                 var end = a.Date("end_date") ?? a.Db.Today();
                 var start = a.Date("start_date") ?? new DateOnly(end.Year, end.Month, 1);
                 if (a.Q("export") is { } kind)
-                    return ReportsApi.Export(a, kind, a.Read(tx => DocumentPdf.Statement(tx, cfg, id, start, end)));
-                var ledger = a.Read(tx => PartyLedgers.Ledger(tx, cfg, id, start, end));
+                    return ReportsApi.Export(a, kind, a.Read(tx => DocumentPdf.Statement(tx, cfg, id, start, end, withCancelled)));
+                var ledger = a.Read(tx => PartyLedgers.Ledger(tx, cfg, id, start, end, withCancelled));
                 return Api.Ok(new
                 {
                     party = PartyHeader(party), opening_balance = Json.M(ledger.OpeningBalance), closing_balance = Json.M(ledger.ClosingBalance),
@@ -231,6 +233,7 @@ public static class PaymentsApi
                 var a = Api.Of(h);
                 a.Require("ledgers.view");
                 var party = PartyOf(a, id);
+                var withCancelled = a.Q("include_cancelled") is "1" or "true";
                 var asOf = a.Date("as_of") ?? a.Db.Today();
                 var d = a.Read(tx => PartyLedgers.AgingDetail(tx, cfg, id, asOf));
                 return Api.Ok(new
@@ -253,6 +256,7 @@ public static class PaymentsApi
                 var a = Api.Of(h);
                 a.Require("parties.view");
                 var party = PartyOf(a, id);
+                var withCancelled = a.Q("include_cancelled") is "1" or "true";
                 var s = a.Read(tx => PartyLedgers.Summary(tx, cfg, party));
                 return Api.Ok(new
                 {

@@ -400,12 +400,12 @@ public static class DocumentPdf
     // ------------------------------------------------------------------ party statement
 
     /// <summary>Customer / vendor statement for a period as a report table (CSV or PDF).</summary>
-    public static ReportTable Statement(Tx tx, AccountConfig cfg, long partyId, DateOnly? start, DateOnly? end)
+    public static ReportTable Statement(Tx tx, AccountConfig cfg, long partyId, DateOnly? start, DateOnly? end, bool includeCancelled = false)
     {
         var s = BusinessSettings.Get(tx);
         var bs = s.DateSystem == "BS";
         var party = PartyService.Get(tx, partyId, cfg.PartyType);
-        var ledger = PartyLedgers.Ledger(tx, cfg, partyId, start, end);
+        var ledger = PartyLedgers.Ledger(tx, cfg, partyId, start, end, includeCancelled);
         var table = new ReportTable
         {
             Title = $"{cfg.Documents.PartyLabel} Statement: {party.Name}",
