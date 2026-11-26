@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ask } from '$lib/stores/ask.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
@@ -69,8 +70,8 @@
 		goto('/dashboard', { replaceState: true });
 	}
 
-	function unlink() {
-		if (!confirm('Unlink this phone? You will need the computer to link it again.')) return;
+	async function unlink() {
+		if (!(await ask({ title: 'Unlink this phone?', message: 'You will need the computer to link it again.', yes: 'Unlink', destructive: true }))) return;
 		saveLink(null);
 		auth.user = null;
 		book = null;

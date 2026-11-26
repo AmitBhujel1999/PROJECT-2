@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ask } from '$lib/stores/ask.svelte';
 	import { onMount } from 'svelte';
 	import { api, ApiError } from '$lib/api/client';
 	import { toast } from '$lib/stores/toast.svelte';
@@ -99,8 +100,8 @@
 	const toggleEntry = () => run(() => api.post<Status>('cloud/entry/', { enabled: !status?.phone_entry }));
 	const retry = (i: InboxItem) => run(() => api.post<Status>(`cloud/inbox/${i.number}/retry/`));
 	const link = (i: InboxItem) => (i.kind === 'sale' ? `/sales/${i.doc_id}` : `/receipts/${i.doc_id}`);
-	function remove(d: Device) {
-		if (!confirm(`Remove ${d.name || 'this phone'} (${d.username})? It will no longer open the online copy.`)) return;
+	async function remove(d: Device) {
+		if (!(await ask({ title: 'Remove phone?', message: `Remove ${d.name || 'this phone'} (${d.username})? It will no longer open the online copy.`, yes: 'Remove', destructive: true }))) return;
 		run(() => api.delete<Status>(`cloud/devices/${d.uid}/`));
 	}
 

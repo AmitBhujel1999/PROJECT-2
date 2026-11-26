@@ -61,7 +61,7 @@
 				</Field>
 				<Field label="Invoice footer" for="s-footer" class="sm:col-span-2"><Input id="s-footer" bind:value={form.invoice_footer} maxlength={300} /></Field>
 			</fieldset>
-			{#if !readOnly}<div class="mt-4 flex justify-end"><Button type="submit" loading={busy}>Save settings</Button></div>{/if}
+			{#if !readOnly}<div class="mt-4 flex justify-end"><Button type="submit" loading={busy} data-shortcut="save">Save settings</Button></div>{/if}
 		</Card>
 	</form>
 {/if}

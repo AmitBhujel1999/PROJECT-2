@@ -7,6 +7,7 @@
 	import { cloudMode } from '$lib/cloud/cloud';
 	import { auth } from '$lib/stores/auth.svelte';
 	import Toaster from '$lib/components/ui/toaster.svelte';
+	import AskHost from '$lib/components/ui/ask-host.svelte';
 
 	let { children } = $props();
 
@@ -31,3 +32,4 @@
 	{@render children()}
 </QueryClientProvider>
 <Toaster />
+<AskHost />

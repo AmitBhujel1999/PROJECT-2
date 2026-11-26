@@ -65,7 +65,7 @@
 			<Field label="Last name" for="pr-last"><Input id="pr-last" bind:value={profile.last_name} /></Field>
 			<Field label="Email" for="pr-email" error={errors.email}><Input id="pr-email" type="email" bind:value={profile.email} /></Field>
 			<Field label="Phone" for="pr-phone"><Input id="pr-phone" bind:value={profile.phone} /></Field>
-			<div class="sm:col-span-2"><Button type="submit" loading={busy}>Save profile</Button></div>
+			<div class="sm:col-span-2"><Button type="submit" loading={busy} data-shortcut="save">Save profile</Button></div>
 		</form>
 	{:else}
 		<form class="grid max-w-sm gap-4" onsubmit={changePassword}>

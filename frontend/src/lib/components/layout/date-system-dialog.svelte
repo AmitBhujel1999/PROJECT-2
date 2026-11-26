@@ -74,7 +74,7 @@
 				<p class="text-xs text-muted-foreground">You can change this later in Settings &rsaquo; Business Settings.</p>
 			</div>
 			<div class="flex justify-end border-t px-5 py-3">
-				<Button onclick={save} loading={busy}>Continue</Button>
+				<Button onclick={save} loading={busy} data-shortcut="ok">Continue</Button>
 			</div>
 		</Dialog.Content>
 	</Dialog.Portal>

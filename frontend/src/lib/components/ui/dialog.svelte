@@ -33,7 +33,7 @@
 				</Dialog.Close>
 			</div>
 			<div class="overflow-y-auto px-5 py-4">{@render children?.()}</div>
-			{#if footer}<div class="flex flex-wrap justify-end gap-2 border-t px-5 py-3">{@render footer()}</div>{/if}
+			{#if footer}<div data-dialog-footer class="flex flex-wrap justify-end gap-2 border-t px-5 py-3">{@render footer()}</div>{/if}
 		</Dialog.Content>
 	</Dialog.Portal>
 </Dialog.Root>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { askBeforeLeaving } from '$lib/stores/ask.svelte';
 	import { CircleAlert, Save } from '@lucide/svelte';
 	import { beforeNavigate } from '$app/navigation';
 	import { api, ApiError } from '$lib/api/client';
@@ -137,7 +138,7 @@
 	}
 
 	beforeNavigate((nav) => {
-		if (changeCount && !busy && !confirm('You have unsaved opening balances. Leave without saving?')) nav.cancel();
+		askBeforeLeaving(nav, !!changeCount && !busy, 'You have unsaved opening balances. Leave without saving?');
 	});
 </script>
 

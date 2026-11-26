@@ -121,5 +121,5 @@
 		{/if}
 	</Card>
 
-	<div class="flex justify-end"><Button type="submit" size="lg" loading={busy} data-testid="save-payment"><Save />Save {side.label.toLowerCase()}</Button></div>
+	<div class="flex justify-end"><Button type="submit" size="lg" loading={busy} data-testid="save-payment" data-shortcut="save"><Save />Save {side.label.toLowerCase()}</Button></div>
 </form>

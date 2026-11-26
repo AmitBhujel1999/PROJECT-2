@@ -128,6 +128,6 @@
 			<div><dt class="text-xs text-muted-foreground">{auth.taxLabel}</dt><dd>{money(totals?.tax_amount ?? '0')}</dd></div>
 			<div><dt class="text-xs text-muted-foreground">Total ({auth.currency})</dt><dd class="text-lg font-semibold">{money(totals?.total_amount ?? '0')}</dd></div>
 		</dl>
-		<Button type="submit" size="lg" loading={busy} data-testid="save-expense"><Save />Save expense</Button>
+		<Button type="submit" size="lg" loading={busy} data-testid="save-expense" data-shortcut="save"><Save />Save expense</Button>
 	</div>
 </form>

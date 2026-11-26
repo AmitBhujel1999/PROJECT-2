@@ -687,11 +687,11 @@
 					<p class="text-[11px] text-muted-foreground">Total ({auth.currency}){#if previewing} · updating…{/if}</p>
 					<p class="text-lg font-bold tabular-nums">{money(totals?.total_amount ?? '0')}</p>
 				</div>
-				<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc" data-shortcut="save"><Save />{editing ? 'Save changes' : `Save ${isSale ? 'sale' : 'purchase'}`}</Button>
+				<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc" data-shortcut="save" data-ask={editing ? `Save the changes to this ${isSale ? 'sale' : 'purchase'}?` : `Save this ${isSale ? 'sale' : 'purchase'}?`}><Save />{editing ? 'Save changes' : `Save ${isSale ? 'sale' : 'purchase'}`}</Button>
 			</div>
 		{:else}
 		<div class="grid gap-2">
-			<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc" data-shortcut="save"><Save />{editing ? 'Save changes' : `Save ${isSale ? 'sale' : 'purchase'}`} <span class="text-xs opacity-70">(F2)</span></Button>
+			<Button size="lg" loading={saving} onclick={() => save('save')} data-testid="save-doc" data-shortcut="save" data-ask={editing ? `Save the changes to this ${isSale ? 'sale' : 'purchase'}?` : `Save this ${isSale ? 'sale' : 'purchase'}?`}><Save />{editing ? 'Save changes' : `Save ${isSale ? 'sale' : 'purchase'}`} <span class="text-xs opacity-70">(F2)</span></Button>
 			<div class="grid grid-cols-2 gap-2">
 				<Button variant="outline" disabled={saving} onclick={() => save('print')} data-testid="save-print"><Printer />Save & Print</Button>
 				<Button variant="outline" disabled={saving} onclick={() => save('pdf')} data-testid="save-pdf"><FileDown />Save & PDF</Button>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ask } from '$lib/stores/ask.svelte';
 	import { onMount } from 'svelte';
 	import { api, ApiError } from '$lib/api/client';
 	import { toast } from '$lib/stores/toast.svelte';
@@ -70,17 +71,21 @@
 
 	const save = (path: string | null) => run(() => api.post<Status>('backup/folder/', { folder: path }));
 	const backupNow = () => run(() => api.post<Status>('backup/now/'));
-	function switchOff() {
-		if (!confirm('Switch backups off? Backups already saved stay in the folder.')) return;
+	async function switchOff() {
+		if (!(await ask({ title: 'Switch backups off?', message: 'Backups already saved stay in the folder.', yes: 'Switch off' }))) return;
 		save(null);
 	}
 
 	async function restore(f: BackupFile) {
-		const ok = confirm(
+		const ok = await ask({
+			title: 'Restore backup?',
+			yes: 'Restore',
+			destructive: true,
+			message:
 			`Restore the backup of ${day(f.date)} (saved ${when(f.saved_at)})?\n\n` +
 				'Everything entered after that backup will be replaced. Your current books are saved first as a "before restore" backup, so you can go back.\n\n' +
 				'Mero Lekhapal will restart and you sign in again.'
-		);
+		});
 		if (!ok) return;
 		if ((await run(() => api.post<Status>('backup/restore/', { name: f.name }))) && status?.can_restart) restarting = true;
 	}

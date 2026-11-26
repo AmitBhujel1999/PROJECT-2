@@ -9,6 +9,7 @@
 	import { phone } from '$lib/stores/viewport.svelte';
 	import { cn } from '$lib/utils';
 	import { requestWindowClose } from '$lib/desktop';
+	import { ask } from '$lib/stores/ask.svelte';
 	import { MENUS, filterMenu, nepaliFiscalYear, type MenuLeaf } from './menu';
 	import MenuTree from './menu-tree.svelte';
 	import CloudBanner from './cloud-banner.svelte';
@@ -115,14 +116,18 @@
 			return;
 		}
 		if (e.key === 'F2' && !dialogOpen()) {
-			// On an entry screen F2 saves; elsewhere it opens "new".
-			const add =
-				document.querySelector<HTMLElement>('[data-shortcut="save"]:not([disabled])') ??
-				document.querySelector<HTMLElement>('[data-shortcut="add"], [data-testid^="new-"]');
-			if (add) {
-				e.preventDefault();
-				add.click();
+			// On an entry screen F2 asks "Save?" (F2 again = Yes, Esc = No); elsewhere it opens "new".
+			e.preventDefault();
+			if (e.repeat) return;
+			const save = document.querySelector<HTMLElement>('[data-shortcut="save"]:not([disabled])');
+			if (save) {
+				const label = (save.textContent ?? '').replace(/\(F2\)/, '').trim();
+				ask({ title: 'Save?', message: save.dataset.ask ?? `${label || 'Save'}?`, yes: 'Yes, save', no: 'No' }).then((ok) => {
+					if (ok && save.isConnected && !(save as HTMLButtonElement).disabled) save.click();
+				});
+				return;
 			}
+			document.querySelector<HTMLElement>('[data-shortcut="add"], [data-testid^="new-"]')?.click();
 			return;
 		}
 		if (e.key === 'F10' && !e.altKey && !e.ctrlKey) {

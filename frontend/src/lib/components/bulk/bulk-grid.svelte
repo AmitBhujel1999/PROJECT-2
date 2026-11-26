@@ -12,6 +12,7 @@
 </script>
 
 <script lang="ts">
+	import { askBeforeLeaving } from '$lib/stores/ask.svelte';
 	import { Clipboard, ClipboardCheck, Plus, Save, Trash2, CircleAlert, FileDown, FileUp } from '@lucide/svelte';
 	import { beforeNavigate } from '$app/navigation';
 	import { api, ApiError, buildUrl } from '$lib/api/client';
@@ -277,7 +278,7 @@
 	}
 
 	beforeNavigate((nav) => {
-		if (pending.length && !busy && !confirm('Your changes are not saved yet. Leave this page anyway?')) nav.cancel();
+		askBeforeLeaving(nav, pending.length > 0 && !busy, 'Your changes are not saved yet. Leave this page anyway?');
 	});
 
 	/** Server messages in everyday words. */

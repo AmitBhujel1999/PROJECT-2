@@ -57,7 +57,7 @@
 						<Button variant="outline" {...props}>Cancel</Button>
 					{/snippet}
 				</AlertDialog.Cancel>
-				<Button variant={destructive ? 'destructive' : 'default'} loading={busy} disabled={requireReason && !reason.trim()} onclick={confirm}>
+				<Button variant={destructive ? 'destructive' : 'default'} loading={busy} disabled={requireReason && !reason.trim()} onclick={confirm} data-shortcut="ok">
 					{confirmLabel}
 				</Button>
 			</div>

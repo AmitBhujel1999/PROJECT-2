@@ -77,5 +77,5 @@
 			<Field label="Notes" for="contra-notes" class="sm:col-span-3"><Textarea id="contra-notes" bind:value={notes} rows={2} placeholder="e.g. Cash deposited to Nabil Bank" /></Field>
 		</div>
 	</Card>
-	<div class="flex justify-end"><Button type="submit" size="lg" loading={busy} data-testid="save-contra"><Save />Save contra</Button></div>
+	<div class="flex justify-end"><Button type="submit" size="lg" loading={busy} data-testid="save-contra" data-shortcut="save"><Save />Save contra</Button></div>
 </form>

@@ -5,7 +5,8 @@
 	const keys = [
 		['Alt + C / A / T / D / R / H', 'Open the Company, Administration, Transactions, Display, Reports or Help menu'],
 		['Esc', 'Close the open menu; otherwise go back (or to the Dashboard)'],
-		['F2', 'Add a new record on list pages; save on a sale or purchase entry'],
+		['F2', 'Add a new record on list pages. On an entry screen F2 asks "Save?": press F2 again for Yes, Esc for No'],
+		['F2 in a box', 'Presses OK / Save / Yes in any open box; Esc closes it'],
 		['F5', 'New receipt (money received from a customer)'],
 		['F6', 'New payment (money paid to a vendor)'],
 		['F7', 'New journal voucher'],

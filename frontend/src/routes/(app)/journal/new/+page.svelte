@@ -138,6 +138,6 @@
 
 	<div class="flex flex-wrap justify-end gap-2">
 		<Button variant="outline" size="lg" loading={busy} onclick={() => save(true)}><Printer />Save & Print</Button>
-		<Button type="submit" size="lg" loading={busy} disabled={!balanced} data-testid="save-jv"><Save />Save voucher ({auth.currency} {money(fromCents(totalDr))})</Button>
+		<Button type="submit" size="lg" loading={busy} disabled={!balanced} data-testid="save-jv" data-shortcut="save" data-ask="Save this journal voucher?"><Save />Save voucher ({auth.currency} {money(fromCents(totalDr))})</Button>
 	</div>
 </form>
