@@ -91,8 +91,14 @@ public sealed class WebWindow : Window
         // Esc on the dashboard or the sign-in page (lib/desktop.ts): same as the close button.
         Core.WebMessageReceived += (_, e) =>
         {
-            if (_isMain && IsOurs(new Uri(e.Source)) && e.TryGetWebMessageAsString() == "close-window")
+            if (!_isMain || !IsOurs(new Uri(e.Source)))
+                return;
+            var msg = e.TryGetWebMessageAsString();
+            if (msg == "close-window")
                 Dispatcher.BeginInvoke(Close);
+            // Esc on the dashboard: the page already asked "Close this company?" itself.
+            else if (msg == "close-company" && SignedInPage())
+                Dispatcher.BeginInvoke(() => _ = CloseCompany());
         };
         if (start is not null)
         {

@@ -55,9 +55,26 @@
 		const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
 		const below = window.innerHeight - r.bottom - 12;
 		const above = r.top - 12;
+		// Inside a transformed parent (a centred dialog) position:fixed counts from that parent, not the window.
+		const box = fixedContainer(input);
+		const ox = box ? box.left : 0;
+		const oy = box ? box.top : 0;
+		const bottomEdge = box ? box.bottom : window.innerHeight;
 		pos = below >= 200 || below >= above
-			? { top: r.bottom + 4, bottom: null, left, width, maxHeight: Math.max(120, Math.min(288, below)) }
-			: { top: null, bottom: window.innerHeight - r.top + 4, left, width, maxHeight: Math.max(120, Math.min(288, above)) };
+			? { top: r.bottom + 4 - oy, bottom: null, left: left - ox, width, maxHeight: Math.max(120, Math.min(288, below)) }
+			: { top: null, bottom: bottomEdge - r.top + 4, left: left - ox, width, maxHeight: Math.max(120, Math.min(288, above)) };
+	}
+
+	function fixedContainer(el: HTMLElement): DOMRect | null {
+		for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+			const s = getComputedStyle(p);
+			if (s.transform !== 'none' || s.filter !== 'none' || s.perspective !== 'none' || /transform|filter/.test(s.willChange) || /paint|layout|strict|content/.test(s.contain)) {
+				const b = p.getBoundingClientRect();
+				const top = b.top + p.clientTop;
+				return new DOMRect(b.left + p.clientLeft, top, p.clientWidth, p.clientHeight);
+			}
+		}
+		return null;
 	}
 
 	async function search(q: string) {

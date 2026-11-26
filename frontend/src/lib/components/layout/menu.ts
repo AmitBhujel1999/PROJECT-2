@@ -171,11 +171,11 @@ export const MENUS: TopMenu[] = [
 					{ label: 'List of Journal Vouchers', href: '/journal', perm: 'journal.view' }
 				]
 			},
+			{ label: 'Party Ledger', href: '/party-ledger', perm: 'ledgers.view' },
 			{
 				label: 'Accounts Receivable',
 				open: true,
 				children: [
-					{ label: 'Customer Ledger', href: '/receivables/ledger', perm: 'ledgers.view' },
 					{ label: 'Customer Statements', href: '/receivables/statements', perm: 'ledgers.view' },
 					{ label: 'Receivables Aging', href: '/receivables/aging', perm: 'reports.view' }
 				]
@@ -184,7 +184,6 @@ export const MENUS: TopMenu[] = [
 				label: 'Accounts Payable',
 				open: true,
 				children: [
-					{ label: 'Vendor Ledger', href: '/payables/ledger', perm: 'ledgers.view' },
 					{ label: 'Vendor Statements', href: '/payables/statements', perm: 'ledgers.view' },
 					{ label: 'Payables Aging', href: '/payables/aging', perm: 'reports.view' }
 				]

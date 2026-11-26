@@ -16,3 +16,14 @@ export function requestWindowClose(): boolean {
 	wv.postMessage('close-window');
 	return true;
 }
+
+/** True inside the Windows desktop program. */
+export const isDesktop = () => !!webview();
+
+/** Desktop program: close the company and go to the sign-in page, without asking again. */
+export function closeCompany(): boolean {
+	const wv = webview();
+	if (!wv) return false;
+	wv.postMessage('close-company');
+	return true;
+}

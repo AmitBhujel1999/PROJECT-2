@@ -8,7 +8,7 @@
 	import { calendar } from '$lib/stores/calendar.svelte';
 	import { phone } from '$lib/stores/viewport.svelte';
 	import { cn } from '$lib/utils';
-	import { requestWindowClose } from '$lib/desktop';
+	import { closeCompany, isDesktop } from '$lib/desktop';
 	import { ask } from '$lib/stores/ask.svelte';
 	import { MENUS, filterMenu, nepaliFiscalYear, type MenuLeaf } from './menu';
 	import MenuTree from './menu-tree.svelte';
@@ -23,6 +23,9 @@
 	let { children }: { children: Snippet } = $props();
 
 	let openMenu = $state<string | null>(null);
+	// Position in the browser history (SvelteKit keeps it in history.state); Esc goes back only to pages opened in the app.
+	const historyIndex = () => Number((history.state as Record<string, unknown> | null)?.['sveltekit:history'] ?? 0);
+	const firstIndex = historyIndex();
 	let ledgerOpen = $state(false);
 	let calcOpen = $state(false);
 	let calcTarget = $state<HTMLInputElement | HTMLTextAreaElement | null>(null);
@@ -108,10 +111,21 @@
 				openMenu = null;
 				return;
 			}
-			if (bare || dialogOpen() || typing(document.activeElement)) return;
+			if (dialogOpen() || typing(document.activeElement)) return;
+			// Esc on the dashboard asks "Close this company?" (F2 = Yes, Esc = No).
+			if (bare) {
+				if (isDesktop())
+					ask({ title: 'Close this company?', message: 'You will go back to the sign-in page, where you can choose a company.', yes: 'Close company', no: 'No' }).then(
+						(ok) => ok && closeCompany()
+					);
+				return;
+			}
+			// Elsewhere Esc goes back to the page you were on before.
+			if (historyIndex() > firstIndex) {
+				history.back();
+				return;
+			}
 			const back = document.querySelector<HTMLAnchorElement>('[data-back]');
-			// Esc on the dashboard closes the company (desktop program asks first).
-			if (!back && page.url.pathname === '/dashboard' && requestWindowClose()) return;
 			goto(back?.getAttribute('href') ?? '/dashboard');
 			return;
 		}

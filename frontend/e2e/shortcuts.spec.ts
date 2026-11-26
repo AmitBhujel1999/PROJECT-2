@@ -35,11 +35,18 @@ test('function key shortcuts, calculator and party ledger', async ({ page }) => 
 	await page.keyboard.press('Control+l');
 	const dlg = page.getByRole('dialog', { name: 'Party ledger' });
 	await expect(dlg).toBeVisible();
-	await dlg.getByTestId('ledger-type-vendor').click();
+	// The list opens right under the box, even inside the centred dialog.
+	await page.fill('#ledger-dialog-party', VENDOR);
+	const box = (await page.locator('#ledger-dialog-party').boundingBox())!;
+	const list = (await page.getByRole('listbox').boundingBox())!;
+	expect(Math.abs(list.x - box.x)).toBeLessThan(3);
+	expect(Math.abs(list.y - (box.y + box.height + 4))).toBeLessThan(3);
+	await page.screenshot({ path: 'test-results/ledger-dialog-list.png' });
 	await pick(page, '#ledger-dialog-party', VENDOR);
 	await page.screenshot({ path: 'test-results/shortcut-ledger-dialog.png' });
 	await dlg.getByTestId('ledger-show').click();
-	await expect(page).toHaveURL(/\/payables\/ledger\?party=\d+.*start=/);
+	await expect(page).toHaveURL(/\/party-ledger\?party=\d+&type=VENDOR.*start=/);
+	await expect(page.locator('#ledger-party')).toHaveValue(VENDOR);
 	await expect(page.getByTestId('ledger-table')).toBeVisible();
 	// Current fiscal year is chosen; "All years" clears the dates.
 	await expect(page.getByTestId('ledger-fy')).toHaveValue(/^\d{4}\/\d{2}$/);
@@ -47,4 +54,71 @@ test('function key shortcuts, calculator and party ledger', async ({ page }) => 
 	await expect(page.getByTestId('ledger-table')).toBeVisible();
 	await page.getByTestId('ledger-fy').selectOption({ index: 0 });
 	await page.screenshot({ path: 'test-results/shortcut-ledger.png' });
+});
+
+test('party ledger lists customers and vendors together', async ({ page }) => {
+	await login(page);
+	const dates = page.getByRole('dialog', { name: 'Choose date system' });
+	if (await dates.isVisible().catch(() => false)) await page.keyboard.press('F2');
+	const name = `Both ${run}`;
+	for (const [list, btn] of [['/customers', 'Create customer'], ['/vendors', 'Create vendor']]) {
+		await page.goto(list);
+		await page.getByTestId('new-party').click();
+		await page.fill('#pf-name', `${name} ${btn.split(' ')[1]}`);
+		await page.getByRole('button', { name: btn }).click();
+		await expectToast(page, 'success', /created successfully/);
+	}
+	await page.goto('/party-ledger');
+	await page.fill('#ledger-party', name);
+	const options = page.getByRole('option');
+	await expect(options.filter({ hasText: `${name} customer` })).toContainText('Customer');
+	await expect(options.filter({ hasText: `${name} vendor` })).toContainText('Vendor');
+	await page.screenshot({ path: 'test-results/party-ledger-both.png' });
+	await options.filter({ hasText: `${name} customer` }).click();
+	await expect(page).toHaveURL(/type=CUSTOMER/);
+	await expect(page.getByTestId('ledger-table')).toBeVisible();
+	// Old address still works and shows the same page.
+	await page.goto('/payables/ledger');
+	await expect(page.locator('h1:visible')).toContainText('Party Ledger');
+});
+
+test('Esc goes back to the page before; on the dashboard it asks to close the company', async ({ page }) => {
+	// Pretend to be the desktop program so the close-company message can be seen.
+	await page.addInitScript(() => {
+		const w = window as unknown as { __sent: string[] };
+		w.__sent = [];
+		Object.defineProperty(window, 'chrome', { configurable: true, value: { webview: { postMessage: (m: string) => w.__sent.push(m) } } });
+	});
+	await login(page);
+	const dates = page.getByRole('dialog', { name: 'Choose date system' });
+	if (await dates.isVisible().catch(() => false)) await page.keyboard.press('F2');
+	await expect(page).toHaveURL(/\/dashboard/);
+
+	await page.locator('body').click({ position: { x: 5, y: 300 } });
+	await page.keyboard.press('F8');
+	await expect(page).toHaveURL(/\/sales\/new$/);
+	await page.locator('body').click({ position: { x: 5, y: 300 } });
+	await page.keyboard.press('F9');
+	await expect(page).toHaveURL(/\/purchases\/new$/);
+	await page.locator('body').click({ position: { x: 5, y: 300 } });
+	await page.keyboard.press('Escape');
+	await expect(page).toHaveURL(/\/sales\/new$/);
+	await page.locator('body').click({ position: { x: 5, y: 300 } });
+	await page.keyboard.press('Escape');
+	await expect(page).toHaveURL(/\/dashboard/);
+
+	// Dashboard: Esc asks; Esc again = No (stay), F2 = Yes (close company).
+	await page.locator('body').click({ position: { x: 5, y: 300 } });
+	await page.keyboard.press('Escape');
+	const askDlg = page.getByTestId('ask-dialog');
+	await expect(askDlg).toContainText('Close this company?');
+	await page.screenshot({ path: 'test-results/esc-close-company.png' });
+	await page.keyboard.press('Escape');
+	await expect(askDlg).toBeHidden();
+	await expect(page).toHaveURL(/\/dashboard/);
+	await page.keyboard.press('Escape');
+	await expect(askDlg).toBeVisible();
+	await page.keyboard.press('F2');
+	await expect(askDlg).toBeHidden();
+	expect(await page.evaluate(() => (window as unknown as { __sent?: string[] }).__sent)).toEqual(['close-company']);
 });
