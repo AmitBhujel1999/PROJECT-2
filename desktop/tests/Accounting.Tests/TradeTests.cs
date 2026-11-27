@@ -84,6 +84,27 @@ public class TradeTests : IDisposable
     }
 
     [Fact]
+    public void LastPurchasePricePrefersThisVendorThenAnyVendor()
+    {
+        var p = _t.Product(cost: 100);
+        var vendor = _t.Vendor();
+        var other = _t.Write(tx => Accounting.Core.Parties.PartyService.Create(tx, _t.Admin, Accounting.Core.Parties.PartyType.Vendor,
+            new Accounting.Core.Parties.PartyInput { Name = "Other Traders" }));
+        LastPrice? Last(long? party) => _t.Read(tx => TradeService.LastPriceFor(tx, TradeKind.Purchase, p.Id, party));
+
+        Assert.Null(Last(vendor.Id));
+        Save(TradeKind.Purchase, new DocumentInput { PartyId = vendor.Id, Date = D(2026, 9, 1), VendorBillNumber = "A-1", Items = [Item(p, 1, 120)] });
+        var newer = Save(TradeKind.Purchase, new DocumentInput { PartyId = other.Id, Date = D(2026, 9, 5), Items = [Item(p, 1, 135)] }).Document;
+
+        Assert.Equal((120m, "A-1", true), (Last(vendor.Id)!.UnitPrice, Last(vendor.Id)!.DocumentNumber, Last(vendor.Id)!.SameParty));
+        Assert.Equal((135m, newer.Number, false), (Last(null)!.UnitPrice, Last(null)!.DocumentNumber, Last(null)!.SameParty));
+
+        // A cancelled bill no longer counts.
+        Cancel(TradeKind.Purchase, newer.Id, "wrong");
+        Assert.Equal(120m, Last(other.Id)!.UnitPrice);
+    }
+
+    [Fact]
     public void SameVendorBillNumberCannotBeEnteredTwice()
     {
         var p = _t.Product(cost: 100);

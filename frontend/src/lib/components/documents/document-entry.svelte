@@ -6,7 +6,7 @@
 	import { auth } from '$lib/stores/auth.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
 	import { debounce } from '$lib/utilities/debounce';
-	import { money, qty as fmtQty, today, addDays } from '$lib/utilities/format';
+	import { money, qty as fmtQty, today, addDays, date as fmtDate } from '$lib/utilities/format';
 	import AccountSelect from '$lib/components/cashbank/account-select.svelte';
 	import type { Paginated, Party, Product, Totals, TradeDoc } from '$lib/types';
 	import PageHeader from '$lib/components/ui/page-header.svelte';
@@ -52,10 +52,12 @@
 		per_unit_off: string;
 		/** Line amount before VAT typed from the bill (after its discounts, with excise etc.); price and discount follow it. */
 		amount_entry: string;
+		/** Where the price came from when it was filled from an earlier bill, e.g. "Last bill SB-44, 2026-11-20". */
+		price_note: string;
 	}
 
 	let nextKey = 1;
-	const newRow = (): Row => ({ key: nextKey++, product: null, label: '', unit: '', stock: null, quantity: '1', unit_price: '', discount_type: '', discount_value: '', per_unit_off: '', amount_entry: '' });
+	const newRow = (): Row => ({ key: nextKey++, product: null, label: '', unit: '', stock: null, quantity: '1', unit_price: '', discount_type: '', discount_value: '', per_unit_off: '', amount_entry: '', price_note: '' });
 
 	let partyId = $state<number | null>(null);
 	let partyLabel = $state('');
@@ -214,10 +216,28 @@
 			row.stock = p.current_stock;
 			row.unit_price = isSale ? p.selling_price : p.purchase_price;
 			row.amount_entry = '';
+			row.price_note = '';
 			applyProductDiscount(row, p);
+			if (!isSale) fillLastPrice(row, p.id);
 			if (rows[rows.length - 1] === row) rows.push(newRow());
 		}
 		schedulePreview();
+	}
+
+	// A purchase line starts at the price paid on the latest bill for the item (this vendor's first).
+	async function fillLastPrice(row: Row, productId: number) {
+		const filled = row.unit_price;
+		try {
+			const last = await api.get<{ unit_price: string; document_number: string; date: string; same_party: boolean } | null>(
+				'purchases/last-price/', { product: productId, ...(partyId ? { party: partyId } : {}) });
+			// Only when the user has not changed the line meanwhile.
+			if (!last || row.product !== productId || row.unit_price !== filled || row.amount_entry) return;
+			row.unit_price = last.unit_price;
+			row.price_note = `Last bill ${last.document_number}, ${fmtDate(last.date)}${last.same_party ? '' : ' (other vendor)'}`;
+			schedulePreview();
+		} catch {
+			// No earlier price (or offline phone copy): keep the item's purchase price.
+		}
 	}
 
 	// The product's own default discount for this side (sale or purchase) fills the line; the user can change it.
@@ -256,11 +276,13 @@
 
 	function onPriceEdit(row: Row) {
 		row.amount_entry = '';
+		row.price_note = '';
 		schedulePreview();
 	}
 
 	function onAmountEdit(row: Row, value: string) {
 		row.amount_entry = value;
+		row.price_note = '';
 		fromAmount(row);
 		schedulePreview();
 	}
@@ -521,6 +543,7 @@
 									<div>
 										<p class="mb-1 text-[11px] text-muted-foreground">{isSale ? 'Price' : 'Unit cost'}</p>
 										<Input type="number" min="0" step="0.01" bind:value={row.unit_price} oninput={() => onPriceEdit(row)} class="h-9 text-right" aria-label="Price row {i + 1}" />
+										{#if row.price_note}<span class="text-[11px] text-muted-foreground" data-testid="price-note">{row.price_note}</span>{/if}
 									</div>
 									<div class="col-span-2 flex items-center gap-2">
 										<select class="h-9 w-24 rounded-md border bg-background px-1.5 text-sm" bind:value={row.discount_type} onchange={() => onDiscountEdit(row)} aria-label="Discount type row {i + 1}">
@@ -590,7 +613,10 @@
 								<td>
 									<Input type="number" min="0.001" step="any" bind:value={row.quantity} oninput={() => onQuantity(row)} class="h-8 w-24 text-right" aria-label="Quantity row {i + 1}" aria-invalid={!!short} />
 								</td>
-								<td><Input type="number" min="0" step="0.01" bind:value={row.unit_price} oninput={() => onPriceEdit(row)} class="h-8 w-28 text-right" aria-label="Price row {i + 1}" /></td>
+								<td>
+									<Input type="number" min="0" step="0.01" bind:value={row.unit_price} oninput={() => onPriceEdit(row)} class="h-8 w-28 text-right" aria-label="Price row {i + 1}" title={row.price_note || undefined} />
+									{#if row.price_note}<div class="w-28 truncate text-[10px] leading-tight text-muted-foreground" title={row.price_note} data-testid="price-note">{row.price_note}</div>{/if}
+								</td>
 								<td>
 									<select class="h-8 w-24 rounded-md border bg-background px-1.5 text-sm" bind:value={row.discount_type} onchange={() => onDiscountEdit(row)} aria-label="Discount type row {i + 1}">
 										<option value="">None</option><option value="PERCENTAGE">%</option><option value="FIXED">Fixed</option>

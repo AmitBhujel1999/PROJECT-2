@@ -82,6 +82,9 @@ public sealed record TradeLine
 }
 
 /// <summary>A sales invoice (INV-000001) or purchase bill (BILL-000001). Never deleted, only cancelled.</summary>
+/// <summary>Latest price of a product on a document (<see cref="TradeService.LastPriceFor"/>).</summary>
+public sealed record LastPrice(decimal UnitPrice, long DocumentId, string DocumentNumber, DateOnly Date, bool SameParty);
+
 public sealed record TradeDocument
 {
     public long Id { get; init; }

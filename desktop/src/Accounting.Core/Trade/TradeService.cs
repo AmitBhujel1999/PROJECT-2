@@ -357,6 +357,26 @@ public static class TradeService
         JOIN users u ON u.id = d.created_by
         """;
 
+    /// <summary>
+    /// Unit price of the product on the latest active document: the same party's first, else anyone's.
+    /// Null when the product was never on one. Used to fill the price on a new line.
+    /// </summary>
+    public static LastPrice? LastPriceFor(Tx tx, TradeKind kind, long productId, long? partyId)
+    {
+        var rows = tx.Rows($"""
+            SELECT i.unit_price, d.id, d.number, d.date, d.party_id {(kind.IsSale ? "" : ", d.vendor_bill_number")}
+            FROM {kind.ItemsTable} i JOIN {kind.Table} d ON d.id = i.document_id AND i.revision = d.revision
+            WHERE i.product_id = @productId AND d.status = 'ACTIVE'
+            ORDER BY (CASE WHEN d.party_id = @partyId THEN 0 ELSE 1 END), d.date DESC, d.id DESC, i.id DESC
+            LIMIT 1
+            """, new { productId, partyId }).ToList();
+        if (rows.Count == 0)
+            return null;
+        var r = rows[0];
+        var number = !kind.IsSale && r.Str("vendor_bill_number").Trim() is { Length: > 0 } vb ? vb : r.Str("number");
+        return new LastPrice(r.Money("unit_price"), r.Long("id"), number, r.Date("date"), partyId is { } p && r.Long("party_id") == p);
+    }
+
     public static TradeDocument Get(Tx tx, TradeKind kind, long id) =>
         Find(tx, kind, id) ?? throw new NotFoundError($"{kind.Label} not found.");
 

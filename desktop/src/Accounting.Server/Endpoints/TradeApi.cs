@@ -177,6 +177,20 @@ public static class TradeApi
                 return Api.Paged(page, r => ListJson(kind, r.Document, r.Items, r.Quantity));
             });
 
+            // Price of the product on the latest bill (this party's first) to fill a new line.
+            api.MapGet($"{route}/last-price", (HttpContext h) =>
+            {
+                var a = Api.Of(h);
+                a.Require(perm + ".create");
+                var product = a.Int("product") ?? throw new ValidationError("product", "This parameter is required.");
+                var last = a.Read(tx => TradeService.LastPriceFor(tx, kind, product, a.Int("party")));
+                return Api.Ok(last is null ? null : new
+                {
+                    unit_price = Json.M(last.UnitPrice), document_id = last.DocumentId, document_number = last.DocumentNumber,
+                    date = Json.D(last.Date), same_party = last.SameParty,
+                });
+            });
+
             api.MapGet($"{route}/{{id:long}}", (HttpContext h, long id) =>
             {
                 var a = Api.Of(h);
