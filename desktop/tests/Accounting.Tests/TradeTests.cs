@@ -60,6 +60,30 @@ public class TradeTests : IDisposable
     }
 
     [Fact]
+    public void VendorBillNumberIsTheNumberShownForPurchases()
+    {
+        var p = _t.Product(cost: 100);
+        var vendor = _t.Vendor();
+        var withNo = Save(TradeKind.Purchase, new DocumentInput
+        {
+            PartyId = vendor.Id, Date = D(2026, 9, 1), VendorBillNumber = " SB-4411 ", Items = [Item(p, 1, 100)],
+        }).Document;
+        var without = Save(TradeKind.Purchase, new DocumentInput
+        {
+            PartyId = vendor.Id, Date = D(2026, 9, 2), Items = [Item(p, 1, 100)],
+        }).Document;
+        Assert.Equal("SB-4411", withNo.DisplayNumber);
+        Assert.Equal(without.Number, without.DisplayNumber);
+
+        var ledger = _t.Read(tx => PartyLedgers.Ledger(tx, AccountConfig.Payable, vendor.Id));
+        Assert.Equal(["SB-4411", without.Number], ledger.Entries.Select(e => e.Reference).ToArray());
+        var aging = _t.Read(tx => PartyLedgers.AgingDetail(tx, AccountConfig.Payable, vendor.Id, D(2026, 9, 30)));
+        Assert.Contains(aging.Documents, d => d.Id == withNo.Id && d.Number == "SB-4411");
+        var day = _t.Read(tx => Accounting.Core.CashBank.CashBook.DayBook(tx, D(2026, 9, 1), D(2026, 9, 1)));
+        Assert.Contains(day.Entries, e => e.Number == "SB-4411");
+    }
+
+    [Fact]
     public void SameVendorBillNumberCannotBeEnteredTwice()
     {
         var p = _t.Product(cost: 100);

@@ -135,7 +135,7 @@ public static class PartyLedgers
 
     private static List<DocAsOf> DocsAsOf(Tx tx, AccountConfig cfg, DateOnly asOf, long? partyId) =>
         tx.Rows($"""
-                 SELECT x.id, x.party_id, x.number, x.date, x.due_date, x.total_amount,
+                 SELECT x.id, x.party_id, {(cfg.DocTable == "purchases" ? "COALESCE(NULLIF(trim(x.vendor_bill_number), ''), x.number) AS number" : "x.number")}, x.date, x.due_date, x.total_amount,
                         ({string.Format(AllocatedAt, cfg.AllocationTable, "document_id")}) AS allocated
                  FROM {cfg.DocTable} x WHERE {LiveAt}
                  ORDER BY x.due_date, x.date, x.id
@@ -308,7 +308,10 @@ public static class PartyLedgers
 
     private static Pending DocumentEntry(AccountConfig cfg, Row r, bool reversal)
     {
-        var number = r.Str("number");
+        // Purchases show the vendor's own bill number when one was entered.
+        var number = r.Has("vendor_bill_number") && r.Str("vendor_bill_number").Trim().Length > 0
+            ? r.Str("vendor_bill_number").Trim()
+            : r.Str("number");
         var description = $"{cfg.DocLabel} {number}" + (reversal ? $" cancelled: {r.Str("cancel_reason")}" : "");
         return Entry(cfg, r, r.Money("total_amount"), isDocument: true, reversal, number, description);
     }

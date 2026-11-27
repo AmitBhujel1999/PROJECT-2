@@ -323,7 +323,14 @@ public static class PartyAccounts
         JOIN {2} d ON d.id = al.document_id
         """;
 
-    private static string AllocationSql(AccountConfig cfg) => string.Format(AllocationSelect, cfg.AllocationTable, cfg.PaymentTable, cfg.DocTable);
+    private static string AllocationSql(AccountConfig cfg)
+    {
+        var sql = string.Format(AllocationSelect, cfg.AllocationTable, cfg.PaymentTable, cfg.DocTable);
+        // Purchases show the vendor's own bill number when one was entered.
+        return cfg.DocTable == "purchases"
+            ? sql.Replace("d.number AS document_number", "COALESCE(NULLIF(trim(d.vendor_bill_number), ''), d.number) AS document_number")
+            : sql;
+    }
 
     public static Allocation GetAllocation(Tx tx, AccountConfig cfg, long id) =>
         tx.Rows(AllocationSql(cfg) + " WHERE al.id = @id", new { id }).Select(MapAllocation).First();

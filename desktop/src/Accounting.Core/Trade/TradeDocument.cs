@@ -92,6 +92,9 @@ public sealed record TradeDocument
     public string PartyName { get; init; } = "";
     /// <summary>Supplier's own invoice number (purchases only).</summary>
     public string VendorBillNumber { get; init; } = "";
+    /// <summary>Number shown to people: the vendor's own bill number when entered, else our number.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string DisplayNumber => VendorBillNumber.Trim() is { Length: > 0 } v ? v : Number;
     public DateOnly Date { get; init; }
     public DateOnly DueDate { get; init; }
     /// <summary>Sum of gross line amounts.</summary>

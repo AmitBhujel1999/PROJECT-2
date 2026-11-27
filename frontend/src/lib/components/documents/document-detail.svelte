@@ -8,6 +8,7 @@
 	import { toast } from '$lib/stores/toast.svelte';
 	import { money, qty, date as fmtDate, dateTime } from '$lib/utilities/format';
 	import type { TradeDoc } from '$lib/types';
+	import { docNumber } from '$lib/utilities/doc-number';
 	import PageHeader from '$lib/components/ui/page-header.svelte';
 	import Card from '$lib/components/ui/card.svelte';
 	import Button from '$lib/components/ui/button.svelte';
@@ -22,7 +23,7 @@
 	const client = useQueryClient();
 	const q = createQuery(() => ({ queryKey: [path, id], queryFn: () => api.get<TradeDoc>(`${path}/${id}/`) }));
 	const d = $derived(q.data);
-	const number = $derived(d ? (isSale ? d.invoice_number : d.bill_number) : '');
+	const number = $derived(d ? docNumber(d) : '');
 	const pdfUrl = $derived(`/api/${path}/${id}/pdf/`);
 
 	let cancelOpen = $state(false);
@@ -120,7 +121,7 @@
 				<div class="text-sm">
 					<p><span class="text-muted-foreground">Date:</span> {fmtDate(d.date)}</p>
 					<p><span class="text-muted-foreground">Due:</span> {fmtDate(d.due_date)}</p>
-					{#if !isSale && d.vendor_bill_number}<p><span class="text-muted-foreground">Vendor bill:</span> {d.vendor_bill_number}</p>{/if}
+					{#if !isSale && d.vendor_bill_number}<p><span class="text-muted-foreground">Entry no.:</span> {d.bill_number}</p>{/if}
 				</div>
 				<div class="text-sm">
 					<p><span class="text-muted-foreground">Created by:</span> {d.created_by_name}</p>

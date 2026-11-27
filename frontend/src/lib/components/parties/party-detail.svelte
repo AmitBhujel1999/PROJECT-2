@@ -102,7 +102,7 @@
 						<TableState loading={docs.loading} error={docs.error} empty={!docs.items.length} colspan={7} />
 						{#each docs.items as d (d.id)}
 							<tr>
-								<td><a class="text-primary hover:underline" href="{side.docRoute}/{d.id}">{d[side.docNumberKey]}</a></td>
+								<td><a class="text-primary hover:underline" href="{side.docRoute}/{d.id}">{d.vendor_bill_number?.trim() || d[side.docNumberKey]}</a></td>
 								<td>{fmtDate(d.date)}</td><td>{fmtDate(d.due_date)}</td>
 								<td class="num">{money(d.total_amount)}</td><td class="num">{money(d.balance_due)}</td>
 								<td><StatusBadge status={d.payment_status} /></td><td><StatusBadge status={d.status} /></td>

@@ -259,7 +259,7 @@ public static class ReportsApi
                         Totals = ["", "", "TOTAL", "", "", F(summary.GrossAmount), F(summary.TotalDiscount), F(summary.TaxAmount), F(summary.TotalAmount), F(summary.Outstanding), ""],
                     };
                     foreach (var r in rows)
-                        table.Add(Date(a, r.Document.Date), r.Document.Number, r.Document.PartyName, r.Items.ToString(), Format.Qty(r.Quantity),
+                        table.Add(Date(a, r.Document.Date), r.Document.DisplayNumber, r.Document.PartyName, r.Items.ToString(), Format.Qty(r.Quantity),
                             F(r.Document.Subtotal), F(r.Document.TotalDiscount), F(r.Document.TaxAmount), F(r.Document.TotalAmount),
                             F(r.Document.BalanceDue), Format.Status(r.Document.PaymentStatus));
                     return Export(a, exportKind, table);
@@ -267,7 +267,7 @@ public static class ReportsApi
                 var page = a.Read(tx => BusinessReports.TradeRows(tx, kind, filter, a.Page));
                 return Api.Paged(page, r => new
                 {
-                    id = r.Document.Id, date = Json.D(r.Document.Date), number = r.Document.Number, party_id = r.Document.PartyId, party_name = r.Document.PartyName,
+                    id = r.Document.Id, date = Json.D(r.Document.Date), number = r.Document.DisplayNumber, party_id = r.Document.PartyId, party_name = r.Document.PartyName,
                     items = r.Items, quantity = Json.Q(r.Quantity), gross_amount = Json.M(r.Document.Subtotal), discount = Json.M(r.Document.TotalDiscount),
                     taxable_amount = Json.M(r.Document.TaxableAmount), tax_amount = Json.M(r.Document.TaxAmount), total_amount = Json.M(r.Document.TotalAmount),
                     amount_paid = Json.M(r.Document.AmountPaid), balance_due = Json.M(r.Document.BalanceDue), due_date = Json.D(r.Document.DueDate),

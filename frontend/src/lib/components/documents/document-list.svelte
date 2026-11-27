@@ -4,6 +4,7 @@
 	import { ListState } from '$lib/stores/list.svelte';
 	import { money, qty, date as fmtDate } from '$lib/utilities/format';
 	import type { TradeDoc } from '$lib/types';
+	import { docNumber } from '$lib/utilities/doc-number';
 	import PageHeader from '$lib/components/ui/page-header.svelte';
 	import Button from '$lib/components/ui/button.svelte';
 	import Card from '$lib/components/ui/card.svelte';
@@ -48,8 +49,8 @@
 	<MState loading={list.loading} error={list.error} empty={!list.items.length} />
 	<div data-testid="doc-list">
 		{#each list.items as d (d.id)}
-			<MCard href="/{path}/{d.id}" title={(isSale ? d.invoice_number : d.bill_number) ?? ''} subtitle={isSale ? d.customer_name : d.vendor_name}
-				meta="{fmtDate(d.date)}{!isSale && d.vendor_bill_number ? ` · ${d.vendor_bill_number}` : ''}{Number(d.balance_due) > 0 ? ` · due ${fmtDate(d.due_date)}` : ''}"
+			<MCard href="/{path}/{d.id}" title={docNumber(d)} subtitle={isSale ? d.customer_name : d.vendor_name}
+				meta="{fmtDate(d.date)}{!isSale && d.vendor_bill_number ? ` · Entry ${d.bill_number}` : ''}{Number(d.balance_due) > 0 ? ` · due ${fmtDate(d.due_date)}` : ''}"
 				amount={money(d.total_amount)} muted={d.status === 'CANCELLED'}>
 				{#snippet badge()}<StatusBadge status={d.status === 'CANCELLED' ? 'CANCELLED' : d.payment_status} />{/snippet}
 			</MCard>
@@ -80,8 +81,8 @@
 				{#each list.items as d (d.id)}
 					<tr>
 						<td class="whitespace-nowrap">
-							<a class="font-medium text-primary hover:underline" href="/{path}/{d.id}">{isSale ? d.invoice_number : d.bill_number}</a>
-							{#if !isSale && d.vendor_bill_number}<div class="text-[11px] text-muted-foreground">{d.vendor_bill_number}</div>{/if}
+							<a class="font-medium text-primary hover:underline" href="/{path}/{d.id}">{docNumber(d)}</a>
+							{#if !isSale && d.vendor_bill_number}<div class="text-[11px] text-muted-foreground">Entry {d.bill_number}</div>{/if}
 						</td>
 						<td class="whitespace-nowrap">{fmtDate(d.date)}</td>
 						<td class="whitespace-nowrap">{fmtDate(d.due_date)}</td>

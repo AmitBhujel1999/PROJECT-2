@@ -109,7 +109,7 @@ public static class PaymentsApi
                 var party = a.Int("party") ?? throw new ValidationError("party", "This parameter is required.");
                 var rows = a.Read(tx => PartyAccounts.OpenDocuments(tx, cfg, party).Take(500).Select(d => new
                 {
-                    id = d.Id, number = d.Number, date = Json.D(d.Date), due_date = Json.D(d.DueDate), total_amount = Json.M(d.TotalAmount),
+                    id = d.Id, number = d.DisplayNumber, date = Json.D(d.Date), due_date = Json.D(d.DueDate), total_amount = Json.M(d.TotalAmount),
                     amount_paid = Json.M(d.AmountPaid), balance_due = Json.M(d.BalanceDue), payment_status = d.PaymentStatus,
                     days_overdue = Math.Max(tx.Today.DayNumber - d.DueDate.DayNumber, 0),
                 }).ToList());

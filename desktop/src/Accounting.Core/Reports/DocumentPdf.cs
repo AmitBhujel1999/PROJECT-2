@@ -66,7 +66,7 @@ public static class DocumentPdf
             copyLabel = preview ? "PREVIEW – NOT AN INVOICE" : printed == 0 ? "ORIGINAL – FOR BUYER" : $"COPY OF ORIGINAL ({printed})";
         }
         var title = sale ? "TAX INVOICE" : "PURCHASE BILL";
-        var pdf = Pdf.NewDocument($"{title} {doc.Number}");
+        var pdf = Pdf.NewDocument($"{title} {(sale ? doc.Number : doc.DisplayNumber)}");
         var section = pdf.LastSection!;
         var width = Pdf.ContentWidth(section);
         PrintFooter(section, printedBy);
@@ -117,9 +117,10 @@ public static class DocumentPdf
             pay.AddFormattedText(m == method ? "■ " : "□ ", TextFormat.Bold);
             pay.AddText(m + "    ");
         }
-        var details = new List<(string, string)> { (sale ? "Invoice No.:" : "Bill No.:", doc.Number) };
-        if (!sale && doc.VendorBillNumber.Length > 0)
-            details.Add(("Vendor Bill No.:", doc.VendorBillNumber));
+        // Purchases: the vendor's own bill number is the bill number; ours is kept as the entry number.
+        var details = new List<(string, string)> { (sale ? "Invoice No.:" : "Bill No.:", sale ? doc.Number : doc.DisplayNumber) };
+        if (!sale && doc.DisplayNumber != doc.Number)
+            details.Add(("Entry No.:", doc.Number));
         details.Add(("Fiscal Year:", FiscalYear(doc.Date)));
         details.Add(("Transaction Date:", BothDates(doc.Date)));
         details.Add((sale ? "Invoice Issue Date:" : "Entry Date:", BothDates(DateOnly.FromDateTime(doc.CreatedAt.ToLocalTime()))));

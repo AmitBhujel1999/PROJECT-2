@@ -394,7 +394,7 @@
 			}
 			if (action === 'save' && continueEntry && !editing) {
 				savedCount++;
-				toast.success(`✓ ${doc.invoice_number ?? doc.bill_number ?? "Bill"} saved: ${doc.customer_name ?? doc.vendor_name ?? ""}, ${auth.currency} ${money(doc.total_amount)}. Enter the next ${isSale ? 'sale' : 'bill'}.`);
+				toast.success(`✓ ${doc.invoice_number ?? (doc.vendor_bill_number?.trim() || doc.bill_number) ?? "Bill"} saved: ${doc.customer_name ?? doc.vendor_name ?? ""}, ${auth.currency} ${money(doc.total_amount)}. Enter the next ${isSale ? 'sale' : 'bill'}.`);
 				resetForNext();
 				return;
 			}

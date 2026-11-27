@@ -25,7 +25,7 @@ public static class SearchApi
         ["invoices"] = new("sales.view", "sales x JOIN parties p ON p.id = x.party_id", "x.number LIKE @q OR p.name LIKE @q", "x.date DESC, x.id DESC",
             r => new { id = r.Long("id"), title = r.Str("number"), subtitle = $"{r.Str("party_name")} · {r.Str("date")} · {Money(r, "total_amount")}", url = $"/sales/{r.Long("id")}", status = r.Str("payment_status") }),
         ["bills"] = new("purchases.view", "purchases x JOIN parties p ON p.id = x.party_id", "x.number LIKE @q OR x.vendor_bill_number LIKE @q OR p.name LIKE @q", "x.date DESC, x.id DESC",
-            r => new { id = r.Long("id"), title = r.Str("number"), subtitle = $"{r.Str("party_name")} · {r.Str("date")} · {Money(r, "total_amount")}", url = $"/purchases/{r.Long("id")}", status = r.Str("payment_status") }),
+            r => new { id = r.Long("id"), title = r.Str("vendor_bill_number").Trim() is { Length: > 0 } vb ? vb : r.Str("number"), subtitle = $"{r.Str("party_name")} · {r.Str("date")} · {Money(r, "total_amount")}", url = $"/purchases/{r.Long("id")}", status = r.Str("payment_status") }),
         ["receipts"] = new("receipts.view", "customer_receipts x JOIN parties p ON p.id = x.party_id", "x.number LIKE @q OR x.reference_number LIKE @q OR p.name LIKE @q", "x.date DESC, x.id DESC",
             r => new { id = r.Long("id"), title = r.Str("number"), subtitle = $"{r.Str("party_name")} · {r.Str("date")} · {Money(r, "amount")}", url = $"/receipts/{r.Long("id")}" }),
         ["payments"] = new("payments.view", "vendor_payments x JOIN parties p ON p.id = x.party_id", "x.number LIKE @q OR x.reference_number LIKE @q OR p.name LIKE @q", "x.date DESC, x.id DESC",

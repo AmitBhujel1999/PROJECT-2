@@ -196,7 +196,7 @@ public static class TradeApi
                 var data = a.Read(tx => DetailJson(tx, kind, result.Document.Id));
                 if (kind.IsSale)
                     data["warnings"] = result.Warnings;
-                return Api.Created(data, kind.IsSale ? $"Sale {result.Document.Number} created successfully." : $"Purchase {result.Document.Number} recorded successfully.");
+                return Api.Created(data, kind.IsSale ? $"Sale {result.Document.Number} created successfully." : $"Purchase {result.Document.DisplayNumber} recorded successfully.");
             });
 
             api.MapPut($"{route}/{{id:long}}", async (HttpContext h, long id) =>
@@ -206,7 +206,7 @@ public static class TradeApi
                 var result = a.Write((tx, actor) => TradeService.Update(tx, actor, kind, id, input));
                 var data = a.Read(tx => DetailJson(tx, kind, id));
                 data["warnings"] = result.Warnings;
-                return Api.Ok(data, $"{kind.Label} {result.Document.Number} updated.");
+                return Api.Ok(data, $"{kind.Label} {result.Document.DisplayNumber} updated.");
             });
 
             api.MapPost($"{route}/calculate", async (HttpContext h) =>

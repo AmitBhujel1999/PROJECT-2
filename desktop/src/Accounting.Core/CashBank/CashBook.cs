@@ -210,7 +210,7 @@ public static class CashBook
                    d.total_amount AS amount, d.status, d.created_at AS ord
             FROM sales d JOIN parties p ON p.id = d.party_id
             UNION ALL
-            SELECT d.date, 'Purchase', d.number, d.id, 'purchases', p.name, '', d.total_amount, d.status, d.created_at
+            SELECT d.date, 'Purchase', COALESCE(NULLIF(trim(d.vendor_bill_number), ''), d.number), d.id, 'purchases', p.name, '', d.total_amount, d.status, d.created_at
             FROM purchases d JOIN parties p ON p.id = d.party_id
             UNION ALL
             SELECT r.date, 'Receipt', r.number, r.id, 'receipts', p.name, a.name, r.amount, r.status, r.created_at
