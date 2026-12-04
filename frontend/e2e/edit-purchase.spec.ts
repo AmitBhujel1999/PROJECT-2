@@ -39,7 +39,7 @@ test('edit a purchase bill and block a duplicate vendor bill', async ({ page }) 
 	await page.fill('[aria-label="Quantity row 1"]', '10');
 	await expect(page.getByTestId('t-total')).toContainText('1,130.00');
 	await page.getByTestId('save-doc').click();
-	await expectToast(page, 'success', /Purchase BILL-\d{6} recorded successfully/);
+	await expectToast(page, 'success', `Purchase VB-${run} recorded successfully`);
 	await page.waitForURL(/\/purchases\/\d+/);
 	const billUrl = page.url();
 	const number = (await page.locator('h1:visible').innerText()).replace('Bill ', '').trim();
@@ -51,7 +51,7 @@ test('edit a purchase bill and block a duplicate vendor bill', async ({ page }) 
 	await page.fill('#vendor-bill', ` vb-${run} `);
 	await pick(page, 'input[id^=item-]', SKU, new RegExp(PRODUCT));
 	await page.getByTestId('save-doc').click();
-	await expect(page.getByText(`is already entered as ${number}`).first()).toBeVisible();
+	await expect(page.getByText(/is already entered as BILL-\d{6}/).first()).toBeVisible();
 	await page.screenshot({ path: 'test-results/edit-purchase-duplicate.png' });
 
 	// Edit the first bill: quantity 10 -> 6 and cost 100 -> 120 = 720 + 93.60 = 813.60

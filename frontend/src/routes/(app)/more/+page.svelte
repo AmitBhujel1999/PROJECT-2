@@ -7,6 +7,7 @@
 	import { api, ApiError } from '$lib/api/client';
 	import { cloudMode } from '$lib/cloud/cloud';
 	import { toast } from '$lib/stores/toast.svelte';
+	import { theme, toggleTheme } from '$lib/stores/theme.svelte';
 
 	/** Phone menu: every menu-bar entry the user may open, as grouped lists. */
 	function leaves(nodes: MenuNode[]): MenuLeaf[] {
@@ -80,6 +81,11 @@
 					{/if}
 				</li>
 			{/each}
+			<li>
+				<button type="button" class="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm" onclick={toggleTheme} data-testid="mobile-theme">
+					Dark mode<span class="relative h-5 w-9 rounded-full transition-colors {theme.current === 'dark' ? 'bg-primary' : 'bg-input'}"><span class="absolute top-0.5 size-4 rounded-full bg-white shadow transition-all {theme.current === 'dark' ? 'left-[18px]' : 'left-0.5'}"></span></span>
+				</button>
+			</li>
 			{#if !cloudMode}
 				<li>
 					<button type="button" class="w-full px-3 py-2.5 text-left text-sm" onclick={useAnywhere} disabled={linking}>

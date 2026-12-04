@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { docNumber } from '$lib/utilities/doc-number';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Plus, Trash2, Save, Printer, FileDown, TriangleAlert } from '@lucide/svelte';
@@ -126,6 +127,8 @@
 
 	// Editing a saved document: load it into the form. Its own quantities count as available stock again.
 	let editNumber = $state('');
+	/** Number shown in the title: the vendor's bill no. for a purchase when there is one. */
+	let editShown = $state('');
 	let editPaid = $state('0');
 	let editLoaded = $state(!editing);
 	let ownQty = $state<Record<number, number>>({});
@@ -138,6 +141,7 @@
 				return;
 			}
 			editNumber = (isSale ? d.invoice_number : d.bill_number) ?? '';
+			editShown = docNumber(d);
 			editPaid = d.amount_paid;
 			partyId = (isSale ? d.customer : d.vendor) ?? null;
 			partyLabel = (isSale ? d.customer_name : d.vendor_name) ?? '';
@@ -461,9 +465,9 @@
 <svelte:window onkeydown={onKeydown} />
 
 <PageHeader
-	title={editing ? `Edit ${isSale ? 'invoice' : 'bill'} ${editNumber}` : isSale ? 'New sale' : 'New purchase'}
+	title={editing ? `Edit ${isSale ? 'invoice' : 'bill'} ${editShown}` : isSale ? 'New sale' : 'New purchase'}
 	description={editing ? 'Change anything and save. The number and payments stay; stock is corrected.' : 'Invoice number is assigned when saved. Shortcuts: Ctrl+S save · Alt+N new row.'}
-	back={editing ? { href: `/${apiPath}/${editId}`, label: editNumber || 'Back' } : { href: `/${apiPath}`, label: isSale ? 'Sales' : 'Purchases' }}
+	back={editing ? { href: `/${apiPath}/${editId}`, label: editShown || 'Back' } : { href: `/${apiPath}`, label: isSale ? 'Sales' : 'Purchases' }}
 />
 
 {#if !editLoaded}

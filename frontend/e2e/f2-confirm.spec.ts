@@ -49,6 +49,6 @@ test('F2 asks before saving, F2 confirms, Esc cancels; F2 presses OK in dialogs'
 	await page.keyboard.press('F2');
 	await expect(askDlg).toBeVisible();
 	await page.keyboard.press('F2');
-	await expectToast(page, 'success', /Purchase BILL-\d{6} recorded successfully/);
+	await expectToast(page, 'success', /Purchase \S+ recorded successfully/);
 	await page.waitForURL(/\/purchases\/\d+$/);
 });

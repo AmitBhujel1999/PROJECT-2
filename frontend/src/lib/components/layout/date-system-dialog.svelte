@@ -43,9 +43,9 @@
 
 <Dialog.Root open>
 	<Dialog.Portal>
-		<Dialog.Overlay class="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px]" />
+		<Dialog.Overlay class="ui-overlay fixed inset-0 z-50" />
 		<Dialog.Content
-			class="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-background shadow-xl focus:outline-none"
+			class="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 -translate-y-1/2 ui-dialog focus:outline-none"
 			escapeKeydownBehavior="ignore"
 			interactOutsideBehavior="ignore"
 			data-testid="date-system-dialog"

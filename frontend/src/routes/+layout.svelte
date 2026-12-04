@@ -6,10 +6,13 @@
 	import { onUnauthorized } from '$lib/api/client';
 	import { cloudMode } from '$lib/cloud/cloud';
 	import { auth } from '$lib/stores/auth.svelte';
+	import { theme, applyTheme } from '$lib/stores/theme.svelte';
 	import Toaster from '$lib/components/ui/toaster.svelte';
 	import AskHost from '$lib/components/ui/ask-host.svelte';
 
 	let { children } = $props();
+
+	$effect(() => applyTheme(theme.current));
 
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: 1 } }

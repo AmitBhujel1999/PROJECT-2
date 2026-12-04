@@ -49,6 +49,7 @@ test('complete accounting & inventory workflow', async ({ page }) => {
 	// 10 x 1,000 = 10,000; item 10% = 1,000; invoice fixed 500
 	// taxable 8,500; VAT 13% 1,105; total 9,605
 	await page.goto('/purchases/new');
+	await page.getByTestId('continue-entry').uncheck();
 	await pick(page, '#party', VENDOR);
 	await pick(page, 'input[id^=item-]', SKU, new RegExp(PRODUCT));
 	await page.fill('[aria-label="Quantity row 1"]', '10');
@@ -59,7 +60,7 @@ test('complete accounting & inventory workflow', async ({ page }) => {
 	await page.fill('#inv-dval', '500');
 	await expect(page.getByTestId('t-total')).toContainText('9,605.00');
 	await page.getByTestId('save-doc').click();
-	await expectToast(page, 'success', /Purchase BILL-\d{6} recorded successfully/);
+	await expectToast(page, 'success', /Purchase \S+ recorded successfully/);
 	await expect(page).toHaveURL(/\/purchases\/\d+$/);
 	// Verify purchase discount (recalculated and stored by Django)
 	await expect(page.getByTestId('d-subtotal')).toHaveText('10,000.00');

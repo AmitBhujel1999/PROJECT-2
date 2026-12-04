@@ -4,30 +4,66 @@
 
 /* shadcn-style design tokens */
 :root {
-	--radius: 0.5rem;
+	/* Light: white pages, black menu bar, green actions, red accent line. */
+	--radius: 0.7rem;
 	--background: oklch(1 0 0);
-	--foreground: oklch(0.205 0.02 264);
+	--foreground: oklch(0.2 0.015 160);
 	--card: oklch(1 0 0);
-	--card-foreground: oklch(0.205 0.02 264);
-	--muted: oklch(0.967 0.003 264);
-	--muted-foreground: oklch(0.5 0.02 264);
-	--primary: oklch(0.45 0.13 255);
-	--primary-foreground: oklch(0.985 0 0);
-	--secondary: oklch(0.955 0.006 264);
-	--secondary-foreground: oklch(0.25 0.02 264);
-	--accent: oklch(0.955 0.012 255);
-	--accent-foreground: oklch(0.25 0.05 255);
-	--destructive: oklch(0.55 0.21 27);
-	--destructive-foreground: oklch(0.985 0 0);
-	--success: oklch(0.55 0.14 150);
+	--card-foreground: oklch(0.2 0.015 160);
+	--muted: oklch(0.965 0.006 160);
+	--muted-foreground: oklch(0.5 0.02 160);
+	--primary: oklch(0.52 0.14 152);
+	--primary-foreground: oklch(0.99 0 0);
+	--secondary: oklch(0.955 0.01 160);
+	--secondary-foreground: oklch(0.25 0.02 160);
+	--accent: oklch(0.95 0.03 152);
+	--accent-foreground: oklch(0.28 0.07 152);
+	--destructive: oklch(0.56 0.21 25);
+	--destructive-foreground: oklch(0.99 0 0);
+	--success: oklch(0.56 0.14 152);
 	--warning: oklch(0.72 0.15 75);
-	--border: oklch(0.91 0.005 264);
-	--input: oklch(0.87 0.008 264);
-	--ring: oklch(0.55 0.13 255);
-	--sidebar: oklch(0.21 0.03 264);
-	--sidebar-foreground: oklch(0.9 0.01 264);
-	--sidebar-muted: oklch(0.65 0.02 264);
-	--sidebar-accent: oklch(0.29 0.04 264);
+	--border: oklch(0.91 0.008 160);
+	--input: oklch(0.86 0.01 160);
+	--ring: oklch(0.6 0.15 152);
+	--sidebar: oklch(0.17 0.01 160);
+	--sidebar-foreground: oklch(0.92 0.01 160);
+	--sidebar-muted: oklch(0.65 0.02 160);
+	--sidebar-accent: oklch(0.27 0.035 155);
+	--brand-red: oklch(0.58 0.21 25);
+	--workspace-top: oklch(0.975 0.006 160);
+	--workspace-bottom: oklch(0.945 0.01 160);
+	--shadow-color: 160 20% 10%;
+}
+
+/* Dark: near-black pages, green actions, red accent line. */
+.dark {
+	--background: oklch(0.2 0.012 160);
+	--foreground: oklch(0.93 0.012 150);
+	--card: oklch(0.2 0.012 160);
+	--card-foreground: oklch(0.93 0.012 150);
+	--muted: oklch(0.25 0.014 160);
+	--muted-foreground: oklch(0.7 0.02 155);
+	--primary: oklch(0.6 0.16 150);
+	--primary-foreground: oklch(0.13 0.02 160);
+	--secondary: oklch(0.27 0.015 160);
+	--secondary-foreground: oklch(0.9 0.01 150);
+	--accent: oklch(0.3 0.05 152);
+	--accent-foreground: oklch(0.93 0.05 150);
+	--destructive: oklch(0.62 0.21 25);
+	--destructive-foreground: oklch(0.99 0 0);
+	--success: oklch(0.7 0.16 150);
+	--warning: oklch(0.8 0.14 75);
+	--border: oklch(0.31 0.016 160);
+	--input: oklch(0.37 0.018 160);
+	--ring: oklch(0.65 0.16 150);
+	--sidebar: oklch(0.12 0.008 160);
+	--sidebar-foreground: oklch(0.9 0.012 150);
+	--sidebar-muted: oklch(0.62 0.02 155);
+	--sidebar-accent: oklch(0.25 0.045 152);
+	--brand-red: oklch(0.6 0.21 25);
+	--workspace-top: oklch(0.155 0.01 160);
+	--workspace-bottom: oklch(0.12 0.008 160);
+	--shadow-color: 0 0% 0%;
 }
 
 @theme inline {
@@ -112,22 +148,32 @@
 
 	/* ---- Classic shell: menu bar with tree menus ---- */
 	.menubar {
-		@apply bg-sidebar text-sidebar-foreground border-b border-black/40;
+		@apply relative bg-sidebar text-sidebar-foreground;
+		box-shadow: 0 6px 18px -10px hsl(var(--shadow-color) / 0.6);
+	}
+	/* Green to red accent line under the menu bar. */
+	.menubar::after {
+		content: '';
+		@apply pointer-events-none absolute inset-x-0 bottom-0 h-[3px];
+		background: linear-gradient(90deg, var(--primary) 0%, var(--primary) 55%, var(--brand-red) 100%);
 	}
 	.menubar-item {
 		@apply cursor-pointer rounded px-2.5 py-1 text-[13px] font-semibold text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-white;
 	}
+	/* Letter shortcuts (Alt+C ...) are underlined only while Alt is held. */
 	.menubar-item u {
+		text-decoration: none;
 		text-underline-offset: 2px;
+	}
+	.menubar.show-keys .menubar-item u {
+		text-decoration: underline;
 	}
 	.menubar-item.is-open {
 		@apply bg-sidebar-accent text-white;
 	}
-	.menubar-search input {
-		@apply h-8 border-white/10 bg-white/95 focus-visible:bg-white;
-	}
 	.menu-panel {
-		@apply absolute left-0 top-full z-50 mt-1 max-h-[75vh] w-80 overflow-y-auto rounded-lg border bg-background p-1.5 text-foreground shadow-xl;
+		@apply absolute left-0 top-full z-50 mt-1.5 max-h-[75vh] w-80 overflow-y-auto rounded-xl border bg-background p-1.5 text-foreground shadow-2xl;
+		animation: pop-in 120ms ease-out;
 	}
 	.menu-tree,
 	.menu-tree-nested {
@@ -182,7 +228,7 @@
 			radial-gradient(900px 420px at 100% 0%, color-mix(in oklch, var(--primary) 14%, transparent), transparent 70%),
 			radial-gradient(700px 380px at 0% 100%, color-mix(in oklch, var(--success) 9%, transparent), transparent 70%),
 			radial-gradient(circle, color-mix(in oklch, var(--sidebar) 8%, transparent) 1px, transparent 1.2px) 0 0 / 18px 18px,
-			linear-gradient(180deg, oklch(0.975 0.004 264), oklch(0.945 0.008 264));
+			linear-gradient(180deg, var(--workspace-top), var(--workspace-bottom));
 	}
 	.workspace::after {
 		content: '';
@@ -199,7 +245,8 @@
 
 	/* ---- Window look for every page except home and dashboard ---- */
 	.window {
-		@apply overflow-hidden rounded-xl border bg-background shadow-sm;
+		@apply overflow-hidden rounded-2xl border bg-background;
+		box-shadow: 0 1px 2px hsl(var(--shadow-color) / 0.06), 0 12px 32px -16px hsl(var(--shadow-color) / 0.25);
 	}
 	.window-body {
 		@apply p-3 sm:p-4;
@@ -226,19 +273,25 @@
 
 /* Unlayered so it can restyle PageHeader's own utility classes inside a window. */
 .window .page-header {
-	@apply -mx-3 -mt-3 mb-3 items-center bg-primary px-3 py-2 text-primary-foreground sm:-mx-4 sm:-mt-4 sm:mb-4 sm:px-4;
+	@apply relative -mx-3 -mt-3 mb-3 items-center px-3 py-2.5 text-white sm:-mx-4 sm:-mt-4 sm:mb-4 sm:px-4;
+	background: linear-gradient(100deg, oklch(0.2 0.02 160) 0%, oklch(0.32 0.08 152) 70%, oklch(0.42 0.12 150) 100%);
+}
+.window .page-header::after {
+	content: '';
+	@apply pointer-events-none absolute inset-x-0 bottom-0 h-[2px];
+	background: linear-gradient(90deg, var(--brand-red), transparent 45%);
 }
 .window .page-header h1 {
 	@apply text-base sm:text-lg;
 }
 .window .page-header p,
 .window .page-header a[data-back] {
-	@apply text-primary-foreground/80;
+	@apply text-white/75;
 }
 .window .page-header a[data-back]:hover {
-	@apply text-primary-foreground;
+	@apply text-white;
 }
-/* Primary buttons would vanish on the blue title bar, so invert them. */
+/* Primary buttons would vanish on the title bar, so invert them. */
 .window .page-header .bg-primary {
 	@apply bg-background text-primary hover:bg-background/90;
 }
@@ -247,6 +300,67 @@
 .window .page-header .bg-background {
 	@apply text-foreground hover:text-accent-foreground;
 }
+
+/* Search box on the black menu bar (unlayered so it beats the input's own colours). */
+.menubar-search input {
+	@apply h-8 rounded-full border-white/10 bg-white/10 text-white placeholder:text-white/50 focus-visible:bg-white/15;
+}
+.menubar-search svg {
+	@apply text-white/60;
+}
+
+/* ---- Modern pieces shared by every dialog ---- */
+@keyframes pop-in {
+	from { opacity: 0; transform: translateY(4px) scale(0.98); }
+	to { opacity: 1; transform: none; }
+}
+/* Fade only: a scale would move lists that open inside the dialog while it runs. */
+@keyframes dialog-in {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}
+@keyframes fade-in {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}
+.ui-overlay {
+	background: hsl(160 30% 4% / 0.55);
+	backdrop-filter: blur(3px);
+	animation: fade-in 120ms ease-out;
+}
+.ui-dialog {
+	@apply rounded-2xl border bg-background;
+	box-shadow: 0 24px 64px -12px hsl(var(--shadow-color) / 0.45), 0 0 0 1px hsl(var(--shadow-color) / 0.04);
+	animation: dialog-in 140ms ease-out;
+}
+/* Green to red strip along the top of every dialog. */
+.ui-dialog::before {
+	content: '';
+	@apply pointer-events-none absolute inset-x-0 top-0 h-1 rounded-t-2xl;
+	background: linear-gradient(90deg, var(--primary), var(--primary) 60%, var(--brand-red));
+}
+
+/* ---- Dark mode: fixed colours used in a few places ---- */
+.dark body { background-color: var(--workspace-bottom); }
+.dark .bg-red-50, .dark .bg-red-100, .dark .hover\:bg-red-50:hover { background-color: oklch(0.3 0.08 25 / 0.45); }
+.dark .bg-emerald-100 { background-color: oklch(0.32 0.08 150 / 0.5); }
+.dark .bg-blue-100, .dark .hover\:bg-blue-100:hover { background-color: oklch(0.32 0.06 240 / 0.5); }
+.dark .hover\:text-red-600:hover { color: oklch(0.72 0.18 25); }
+.dark .bg-amber-50, .dark .bg-amber-100 { background-color: oklch(0.32 0.07 75 / 0.4); }
+.dark .bg-green-50, .dark .bg-emerald-50 { background-color: oklch(0.3 0.07 150 / 0.4); }
+.dark .bg-sky-50, .dark .bg-blue-50 { background-color: oklch(0.3 0.06 240 / 0.4); }
+.dark .text-red-600, .dark .text-red-700 { color: oklch(0.72 0.18 25); }
+.dark .text-red-800, .dark .text-red-900 { color: oklch(0.82 0.11 25); }
+.dark .text-amber-700, .dark .text-amber-800, .dark .text-amber-900 { color: oklch(0.85 0.12 80); }
+.dark .text-green-700, .dark .text-green-800, .dark .text-emerald-600, .dark .text-emerald-700, .dark .text-emerald-800, .dark .text-emerald-900 { color: oklch(0.8 0.14 150); }
+.dark .text-sky-700, .dark .text-sky-900, .dark .text-blue-900 { color: oklch(0.82 0.08 240); }
+.dark .border-red-200, .dark .border-red-300 { border-color: oklch(0.45 0.12 25); }
+.dark .border-amber-200, .dark .border-amber-300 { border-color: oklch(0.5 0.1 75); }
+.dark .border-green-200, .dark .border-emerald-200 { border-color: oklch(0.45 0.1 150); }
+.dark .border-sky-200 { border-color: oklch(0.45 0.07 240); }
+.dark ::-webkit-scrollbar { width: 10px; height: 10px; }
+.dark ::-webkit-scrollbar-track { background: var(--workspace-bottom); }
+.dark ::-webkit-scrollbar-thumb { background: var(--input); border-radius: 999px; border: 2px solid var(--workspace-bottom); }
 
 @media print {
 	.no-print {

@@ -14,7 +14,7 @@
 </script>
 
 <svelte:window onkeydown={onKeydown} />
-<div class="grid min-h-screen place-items-center bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950 p-4">
+<div class="grid min-h-screen place-items-center bg-gradient-to-br from-[oklch(0.17_0.01_160)] via-[oklch(0.2_0.03_158)] to-[oklch(0.28_0.07_152)] p-4">
 	{#if wide}
 		<!-- Company setup: the page draws its own wide two-panel card. -->
 		<div class="w-full max-w-5xl">{@render children()}</div>

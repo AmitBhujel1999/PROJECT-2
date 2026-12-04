@@ -25,12 +25,12 @@
 
 <AlertDialog.Root {open} onOpenChange={(o) => !o && asker.answer(false)}>
 	<AlertDialog.Portal>
-		<AlertDialog.Overlay class="fixed inset-0 z-[60] bg-black/40" />
-		<AlertDialog.Content class="fixed left-1/2 top-1/2 z-[60] w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-background p-5 shadow-xl" data-testid="ask-dialog">
+		<AlertDialog.Overlay class="ui-overlay fixed inset-0 z-[60]" />
+		<AlertDialog.Content class="fixed left-1/2 top-1/2 z-[60] w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 -translate-y-1/2 ui-dialog p-6 pt-7" data-testid="ask-dialog">
 			{#if asker.current}
-				<AlertDialog.Title class="text-base font-semibold">{asker.current.title ?? 'Are you sure?'}</AlertDialog.Title>
+				<AlertDialog.Title class="text-lg font-semibold tracking-tight">{asker.current.title ?? 'Are you sure?'}</AlertDialog.Title>
 				<AlertDialog.Description class="mt-2 whitespace-pre-line text-sm text-muted-foreground">{asker.current.message}</AlertDialog.Description>
-				<div class="mt-5 flex justify-end gap-2">
+				<div class="-mx-6 -mb-6 mt-6 flex justify-end gap-2 rounded-b-2xl border-t bg-muted/50 px-6 py-3.5">
 					<Button variant="outline" onclick={() => asker.answer(false)} data-testid="ask-no">{asker.current.no ?? 'No'}{#if !phone.current} <span class="text-xs opacity-70">(Esc)</span>{/if}</Button>
 					<Button variant={asker.current.destructive ? 'destructive' : 'default'} onclick={() => asker.answer(true)} data-shortcut="ok" data-testid="ask-yes">{asker.current.yes ?? 'Yes'}{#if !phone.current} <span class="text-xs opacity-70">(F2)</span>{/if}</Button>
 				</div>

@@ -238,7 +238,7 @@ public static class TradeApi
                 var b = await a.BodyAsync();
                 var reason = b.ReqStr("reason");
                 var doc = a.Write((tx, actor) => TradeService.Cancel(tx, actor, kind, id, reason));
-                return Api.Ok(a.Read(tx => DetailJson(tx, kind, id)), $"{kind.Label} {doc.Number} cancelled.");
+                return Api.Ok(a.Read(tx => DetailJson(tx, kind, id)), $"{kind.Label} {doc.DisplayNumber} cancelled.");
             });
 
             api.MapGet($"{route}/{{id:long}}/pdf", (HttpContext h, long id) =>

@@ -61,22 +61,31 @@ public partial class App : Application
         }
 
         var web = Path.Combine(AppContext.BaseDirectory, "web");
-        try
+        while (true)
         {
-            _server = ApiServer.Build(new ServerOptions(file, web, [$"http://{(localOnly ? "127.0.0.1" : "0.0.0.0")}:{port}"],
-                Cloud: Accounting.Server.Cloud.CloudConfig.MeroLekhapal, PickFolder: PickFolder, Restart: Restart));
-            await _server.StartAsync();
-        }
-        catch (IOException ex) when (ex.InnerException is SocketException or null)
-        {
-            Fail($"Another program is already using port {port}, so Mero Lekhapal cannot start.\n\n" +
-                 $"Close that program, or start Mero Lekhapal with a different port (--port 4174).\n\n{ex.Message}");
-            return;
-        }
-        catch (Exception ex)
-        {
-            Fail($"The company file could not be opened:\n{file}\n\n{ex.Message}");
-            return;
+            try
+            {
+                _server = ApiServer.Build(new ServerOptions(file, web, [$"http://{(localOnly ? "127.0.0.1" : "0.0.0.0")}:{port}"],
+                    Cloud: Accounting.Server.Cloud.CloudConfig.MeroLekhapal, PickFolder: PickFolder, Restart: Restart));
+                await _server.StartAsync();
+                break;
+            }
+            catch (Exception ex) when (PortProblem(ex) is { } socket)
+            {
+                await DisposeServer();
+                var next = PortProblemChoice(port, socket);
+                if (next is null)
+                {
+                    Shutdown(1);
+                    return;
+                }
+                port = next.Value;
+            }
+            catch (Exception ex)
+            {
+                Fail($"The company file could not be opened:\n{file}\n\n{ex.Message}");
+                return;
+            }
         }
         Home = new Uri($"http://127.0.0.1:{port}/");
         PhoneAddress = localOnly ? null : LanAddress() is { } ip ? $"http://{ip}:{port}" : null;
@@ -171,6 +180,120 @@ public partial class App : Application
             }
         }) { IsBackground = true, Name = "Show window" }.Start();
         return true;
+    }
+
+    private async Task DisposeServer()
+    {
+        if (_server is null)
+            return;
+        try
+        {
+            await _server.DisposeAsync();
+        }
+        catch (Exception)
+        {
+            // Never started; nothing to close.
+        }
+        _server = null;
+    }
+
+    /// <summary>The socket error when the server could not listen on its port (in use, or blocked by Windows).</summary>
+    private static SocketException? PortProblem(Exception ex)
+    {
+        for (Exception? e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse or SocketError.AccessDenied } s)
+                return s;
+            if (e is AggregateException agg && agg.InnerExceptions.Select(PortProblem).FirstOrDefault(x => x is not null) is { } inner)
+                return inner;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Explains why the port cannot be used and asks what to do. Returns the port to try next,
+    /// or null to quit.
+    /// </summary>
+    private static int? PortProblemChoice(int port, SocketException socket)
+    {
+        var other = FreePort(port);
+        var otherText = other is null ? "" : $"\n\nNo = start on port {other} this time only. The phone app must then use the new address shown in the window title.";
+        if (socket.SocketErrorCode == SocketError.AccessDenied)
+        {
+            // Windows (Hyper-V, WSL, Docker) can reserve a block of ports at start-up that includes ours.
+            var answer = MessageBox.Show(
+                $"Windows has reserved port {port} for its own use (this happens with Hyper-V, WSL or Docker), " +
+                "so Mero Lekhapal cannot start. Your company data is safe.\n\n" +
+                "Yes = fix Windows now (asks for administrator permission, then Mero Lekhapal starts normally)." +
+                otherText + "\n\nCancel = close.",
+                "Mero Lekhapal", other is null ? MessageBoxButton.OKCancel : MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+            if (answer is MessageBoxResult.Yes or MessageBoxResult.OK)
+                return FixReservedPorts() ? port : null;
+            return answer == MessageBoxResult.No ? other : null;
+        }
+
+        if (other is null)
+        {
+            MessageBox.Show($"Another program is already using port {port}, so Mero Lekhapal cannot start. Your company data is safe.\n\n" +
+                            "Close that program and open Mero Lekhapal again.", "Mero Lekhapal", MessageBoxButton.OK, MessageBoxImage.Error);
+            return null;
+        }
+        return MessageBox.Show(
+            $"Another program is already using port {port}, so Mero Lekhapal cannot start there. Your company data is safe.\n\n" +
+            $"Start on port {other} this time? The phone app must then use the new address shown in the window title.\n\n" +
+            "(Or choose No, close the other program and open Mero Lekhapal again.)",
+            "Mero Lekhapal", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes ? other : null;
+    }
+
+    /// <summary>A port this program can listen on, near the usual one or well away from Windows' reserved blocks.</summary>
+    private static int? FreePort(int busy)
+    {
+        int[] candidates = [.. Enumerable.Range(busy + 1, 6), 8473, 14173, 24173, 34173];
+        foreach (var candidate in candidates.Where(c => c is > 0 and < 65536))
+        {
+            try
+            {
+                var listener = new TcpListener(System.Net.IPAddress.Any, candidate);
+                listener.Start();
+                listener.Stop();
+                return candidate;
+            }
+            catch (SocketException)
+            {
+                // Taken or reserved; try the next one.
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Moves Windows' automatic port range above 49152 (the Windows default) and restarts the NAT service,
+    /// which frees the block it had reserved. Runs as administrator; true when it finished.
+    /// </summary>
+    private static bool FixReservedPorts()
+    {
+        const string script =
+            "netsh int ipv4 set dynamic tcp start=49152 num=16384; " +
+            "netsh int ipv6 set dynamic tcp start=49152 num=16384; " +
+            "net stop winnat; net start winnat";
+        try
+        {
+            var start = new ProcessStartInfo("powershell.exe", $"-NoProfile -WindowStyle Hidden -Command \"{script}\"")
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using var process = Process.Start(start);
+            process?.WaitForExit(60_000);
+            return process is { HasExited: true };
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show("Administrator permission was not given, so Windows was not changed.", "Mero Lekhapal",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return false;
+        }
     }
 
     private void Fail(string message)

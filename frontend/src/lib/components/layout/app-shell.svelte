@@ -3,7 +3,8 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { DropdownMenu } from 'bits-ui';
-	import { LogOut, KeyRound, UserRound, ChevronDown } from '@lucide/svelte';
+	import { LogOut, KeyRound, UserRound, ChevronDown, Moon, Sun } from '@lucide/svelte';
+	import { theme, toggleTheme } from '$lib/stores/theme.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { calendar } from '$lib/stores/calendar.svelte';
 	import { phone } from '$lib/stores/viewport.svelte';
@@ -96,8 +97,15 @@
 	const typing = (el: Element | null) => !!el && (el.matches('input, textarea, select, [contenteditable="true"]') || !!el.closest('[role="listbox"]'));
 	const dialogOpen = () => !!document.querySelector('[role="dialog"], [role="alertdialog"]');
 
+	/** Menu letters are underlined only while Alt is held (as in Windows programs). */
+	let altHeld = $state(false);
+	function onKeyup(e: KeyboardEvent) {
+		if (e.key === 'Alt' || !e.altKey) altHeld = false;
+	}
+
 	function onKeydown(e: KeyboardEvent) {
 		if (phone.current) return;
+		altHeld = e.key === 'Alt' || (e.altKey && !e.ctrlKey && !e.metaKey);
 		if (e.altKey && !e.ctrlKey && !e.metaKey && /^[a-z]$/i.test(e.key)) {
 			const menu = menus.find((m) => m.key === e.key.toLowerCase());
 			if (menu) {
@@ -172,7 +180,7 @@
 	const entryPage = $derived(/^\/(sales|purchases)\/(new|\d+\/edit)/.test(page.url.pathname));
 </script>
 
-<svelte:window onkeydown={onKeydown} onclick={() => (openMenu = null)} />
+<svelte:window onkeydown={onKeydown} onkeyup={onKeyup} onblur={() => (altHeld = false)} onclick={() => (openMenu = null)} />
 
 {#if phone.current}
 	<!-- Phone: page header becomes the top bar, navigation lives at the bottom -->
@@ -192,7 +200,7 @@
 	</div>
 {:else}
 	<div class="flex min-h-screen flex-col">
-		<header class="menubar no-print sticky top-0 z-30 flex h-10 items-center gap-1 px-2 sm:px-3">
+		<header class:show-keys={altHeld} class="menubar no-print sticky top-0 z-30 flex h-10 items-center gap-1 px-2 sm:px-3">
 			<a href="/dashboard" class="mr-1 shrink-0" title="Dashboard"><img src="/favicon.svg" alt="Mero Lekhapal" class="size-6 rounded" /></a>
 
 			<nav class="flex items-center" aria-label="Main navigation">
@@ -237,15 +245,18 @@
 					<ChevronDown class="size-4 text-white/60" />
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Portal>
-					<DropdownMenu.Content align="end" sideOffset={6} class="z-50 w-52 rounded-md border bg-background p-1 text-sm shadow-lg">
+					<DropdownMenu.Content align="end" sideOffset={6} class="z-50 w-52 rounded-xl border bg-background p-1.5 text-sm shadow-2xl">
 						<DropdownMenu.Item class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 data-highlighted:bg-muted" onSelect={() => goto('/profile')}>
 							<UserRound class="size-4" /> Profile
 						</DropdownMenu.Item>
 						<DropdownMenu.Item class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 data-highlighted:bg-muted" onSelect={() => goto('/profile?tab=password')}>
 							<KeyRound class="size-4" /> Change password
 						</DropdownMenu.Item>
+						<DropdownMenu.Item class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 data-highlighted:bg-muted" onSelect={toggleTheme} data-testid="theme-toggle">
+							{#if theme.current === 'dark'}<Sun class="size-4" /> Light mode{:else}<Moon class="size-4" /> Dark mode{/if}
+						</DropdownMenu.Item>
 						<DropdownMenu.Separator class="my-1 h-px bg-border" />
-						<DropdownMenu.Item class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-destructive data-highlighted:bg-red-50" onSelect={logout} data-testid="logout">
+						<DropdownMenu.Item class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-destructive data-highlighted:bg-destructive/10" onSelect={logout} data-testid="logout">
 							<LogOut class="size-4" /> Log out
 						</DropdownMenu.Item>
 					</DropdownMenu.Content>

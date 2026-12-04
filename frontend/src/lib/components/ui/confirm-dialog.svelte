@@ -41,9 +41,9 @@
 
 <AlertDialog.Root bind:open>
 	<AlertDialog.Portal>
-		<AlertDialog.Overlay class="fixed inset-0 z-50 bg-black/40" />
-		<AlertDialog.Content class="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-background p-5 shadow-xl">
-			<AlertDialog.Title class="text-base font-semibold">{title}</AlertDialog.Title>
+		<AlertDialog.Overlay class="ui-overlay fixed inset-0 z-50" />
+		<AlertDialog.Content class="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 -translate-y-1/2 ui-dialog p-6 pt-7">
+			<AlertDialog.Title class="text-lg font-semibold tracking-tight">{title}</AlertDialog.Title>
 			<AlertDialog.Description class="mt-2 text-sm text-muted-foreground">{message}</AlertDialog.Description>
 			{#if requireReason}
 				<div class="mt-4 grid gap-1.5">
@@ -51,7 +51,7 @@
 					<Textarea id="confirm-reason" bind:value={reason} rows={2} maxlength={255} />
 				</div>
 			{/if}
-			<div class="mt-5 flex justify-end gap-2">
+			<div class="-mx-6 -mb-6 mt-6 flex justify-end gap-2 rounded-b-2xl border-t bg-muted/50 px-6 py-3.5">
 				<AlertDialog.Cancel>
 					{#snippet child({ props })}
 						<Button variant="outline" {...props}>Cancel</Button>
