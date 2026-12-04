@@ -80,7 +80,7 @@
 				notes
 			});
 			toast.success(`✓ ${res.message}`);
-			goto(`/expenses/${res.data.id}`);
+			goto(`/expenses/${res.data.id}`, { replaceState: true });
 		} catch (err) {
 			errors = fieldErrors(err);
 			if (err instanceof ApiError) toast.error(`✕ ${err.message}`);

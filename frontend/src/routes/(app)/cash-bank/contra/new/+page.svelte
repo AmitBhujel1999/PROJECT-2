@@ -47,7 +47,7 @@
 				notes
 			});
 			toast.success(`✓ ${res.message}`);
-			goto(`/cash-bank/contra/${res.data.id}`);
+			goto(`/cash-bank/contra/${res.data.id}`, { replaceState: true });
 		} catch (err) {
 			errors = fieldErrors(err);
 			if (err instanceof ApiError) toast.error(`✕ ${err.message}`);

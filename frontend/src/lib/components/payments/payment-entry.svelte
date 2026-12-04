@@ -80,7 +80,7 @@
 				auto_allocate: mode === 'auto'
 			});
 			toast.success(`✓ ${res.message}`);
-			goto(`${side.route}/${res.data.id}`);
+			goto(`${side.route}/${res.data.id}`, { replaceState: true });
 		} catch (err) {
 			errors = fieldErrors(err);
 			if (err instanceof ApiError) toast.error(`✕ ${err.message}`);

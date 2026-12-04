@@ -565,6 +565,82 @@ public static class ReportsApi
             });
         });
 
+        // Nepal VAT return in IRD's own register layouts (बिक्री खाता / खरिद खाता) plus the return form figures.
+        api.MapGet("reports/vat-return", (HttpContext h) =>
+        {
+            var a = Api.Of(h);
+            a.Require("reports.view");
+            var today = a.Db.Today();
+            var years = a.Read(tx => VatReport.FiscalYears(tx, today));
+            var fy = (int)(a.Int("fiscal_year") ?? VatReport.FiscalYearOf(today));
+            if (fy < NepaliDate.MinYear || fy >= NepaliDate.MaxYear)
+                throw new ValidationError("fiscal_year", "Fiscal year is outside the supported B.S. range.");
+            if (!years.Contains(fy))
+                years = [.. years.Append(fy).OrderDescending()];
+            var thisMonth = NepaliDate.FromAd(today).Month;
+            int Pos(string name, int fallbackMonth)
+            {
+                var m = (int)(a.Int(name) ?? fallbackMonth);
+                var i = VatReport.FiscalMonths.ToList().IndexOf(m);
+                return i >= 0 ? i : throw new ValidationError(name, "Month must be 1 (Baishakh) to 12 (Chaitra).");
+            }
+            var from = Pos("from_month", thisMonth);
+            var to = Pos("to_month", VatReport.FiscalMonths[from]);
+            if (to < from)
+                throw new ValidationError("to_month", "End month must come after the start month (Shrawan to Asar order).");
+
+            var months = a.Read(tx => VatReport.Months(tx, fy)).GetRange(from, to - from + 1);
+            var start = months[0].Start;
+            var end = months[^1].End;
+            var period = from == to ? $"{months[0].Label} {months[0].BsYear}" : $"{months[0].Label} {months[0].BsYear} – {months[^1].Label} {months[^1].BsYear}";
+            var sales = a.Read(tx => IrdVatReturn.Sales(tx, start, end));
+            var purchases = a.Read(tx => IrdVatReturn.Purchases(tx, start, end));
+            var figures = a.Read(tx => IrdVatReturn.Figures(tx, fy, from, to, today));
+
+            if (a.Q("export") is "xlsx")
+            {
+                var s = a.Settings;
+                var part = a.Q("part") ?? "all";
+                var header = new IrdVatXlsx.Header(s.PanVatNo, s.BusinessName, VatReport.FiscalYearLabel(fy), period);
+                var bytes = IrdVatXlsx.Write(header, part is "all" or "sales" ? sales : null, part is "all" or "purchases" ? purchases : null,
+                    part is "all" or "return" ? figures : null);
+                var stem = part switch { "sales" => "Sales-Register", "purchases" => "Purchase-Register", "return" => "VAT-Return-Figures", _ => "VAT-Return" };
+                var name = $"{stem}-{VatReport.FiscalYearLabel(fy).Replace('/', '-')}-{(from == to ? months[0].Label : $"{months[0].Label}-{months[^1].Label}")}.xlsx";
+                return Api.File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name);
+            }
+
+            static string? Q(decimal? q) => q is { } v ? Json.Q(v) : null;
+            return Api.Ok(new
+            {
+                fiscal_year = fy, fiscal_year_label = VatReport.FiscalYearLabel(fy),
+                fiscal_years = years.Select(y => new { value = y, label = VatReport.FiscalYearLabel(y) }).ToList(),
+                from_month = VatReport.FiscalMonths[from], to_month = VatReport.FiscalMonths[to],
+                period, start_date = Json.D(start), end_date = Json.D(end),
+                pan = a.Settings.PanVatNo, business_name = a.Settings.BusinessName,
+                figures = new
+                {
+                    taxable_sales = Json.M(figures.TaxableSales), sales_vat = Json.M(figures.SalesVat), exempt_sales = Json.M(figures.ExemptSales),
+                    export_sales = Json.M(figures.ExportSales), total_sales = Json.M(figures.TotalSales),
+                    taxable_purchases = Json.M(figures.TaxablePurchases), purchase_vat = Json.M(figures.PurchaseVat),
+                    taxable_imports = Json.M(figures.TaxableImports), import_vat = Json.M(figures.ImportVat),
+                    exempt_purchases = Json.M(figures.ExemptPurchases), total_purchases = Json.M(figures.TotalPurchases), credit_vat = Json.M(figures.CreditVat),
+                    credit_brought_forward = Json.M(figures.CreditBroughtForward), payable = Json.M(figures.Payable), carry_forward = Json.M(figures.CarryForward),
+                },
+                sales = sales.Select(r => new
+                {
+                    id = r.Id, date = Json.D(r.Date), bs_date = IrdVatXlsx.BsDate(r.Date), number = r.InvoiceNo, party_name = r.Buyer, party_pan = r.BuyerPan,
+                    items = r.Items, quantity = Q(r.Quantity), unit = r.Unit,
+                    total = Json.M(r.Total), exempt = Json.M(r.LocalExempt), taxable = Json.M(r.Taxable), vat = Json.M(r.Vat),
+                }).ToList(),
+                purchases = purchases.Select(r => new
+                {
+                    id = r.Id, kind = r.Kind, date = Json.D(r.Date), bs_date = IrdVatXlsx.BsDate(r.Date), number = r.BillNo, party_name = r.Supplier, party_pan = r.SupplierPan,
+                    items = r.Items, quantity = Q(r.Quantity), unit = r.Unit,
+                    total = Json.M(r.Total), exempt = Json.M(r.Exempt), taxable = Json.M(r.Taxable), vat = Json.M(r.Vat),
+                }).ToList(),
+            });
+        });
+
         api.MapGet("reports/profit-loss", (HttpContext h) =>
         {
             var a = Api.Of(h);

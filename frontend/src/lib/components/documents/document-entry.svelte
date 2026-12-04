@@ -137,7 +137,7 @@
 			const d = await api.get<TradeDoc>(`${isSale ? 'sales' : 'purchases'}/${id}/`);
 			if (d.status !== 'ACTIVE') {
 				toast.error('✕ A cancelled document cannot be edited.');
-				await goto(`/${isSale ? 'sales' : 'purchases'}/${id}`);
+				await goto(`/${isSale ? 'sales' : 'purchases'}/${id}`, { replaceState: true });
 				return;
 			}
 			editNumber = (isSale ? d.invoice_number : d.bill_number) ?? '';
@@ -425,7 +425,8 @@
 				return;
 			}
 			toast.success(`✓ ${res.message}`);
-			await goto(`/${apiPath}/${doc.id}${action === 'print' ? '?print=1' : action === 'pdf' ? '?pdf=1' : ''}`);
+			// The saved document takes the entry form's place in history, so Esc / Back skips the used form.
+			await goto(`/${apiPath}/${doc.id}${action === 'print' ? '?print=1' : action === 'pdf' ? '?pdf=1' : ''}`, { replaceState: true });
 		} catch (err) {
 			if (err instanceof ApiError) {
 				errors = fieldErrors(err);

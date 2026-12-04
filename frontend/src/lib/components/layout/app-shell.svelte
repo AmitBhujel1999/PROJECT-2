@@ -134,7 +134,8 @@
 				return;
 			}
 			const back = document.querySelector<HTMLAnchorElement>('[data-back]');
-			goto(back?.getAttribute('href') ?? '/dashboard');
+			// Replace, not add: a new history entry here would make the next Esc come straight back.
+			goto(back?.getAttribute('href') ?? '/dashboard', { replaceState: true });
 			return;
 		}
 		if (e.key === 'F2' && !dialogOpen()) {

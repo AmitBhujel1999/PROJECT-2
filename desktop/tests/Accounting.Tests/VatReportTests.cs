@@ -23,6 +23,27 @@ public class VatReportTests : IDisposable
     public void Dispose() => _t.Dispose();
 
     [Fact]
+    public void IrdReturnCarriesCreditForwardAndListsRegisters()
+    {
+        var today = D(2026, 10, 1);
+        // Shrawan alone: 23.40 - 58.50 = 35.10 credit to carry.
+        var shrawan = _t.Read(tx => IrdVatReturn.Figures(tx, 2083, 0, 0, today));
+        Assert.Equal((0m, 0m, 35.10m), (shrawan.CreditBroughtForward, shrawan.Payable, shrawan.CarryForward));
+        // Bhadra brings Shrawan's credit: 39 - 65 - 35.10 = -61.10.
+        var bhadra = _t.Read(tx => IrdVatReturn.Figures(tx, 2083, 1, 1, today));
+        Assert.Equal((35.10m, 61.10m), (bhadra.CreditBroughtForward, bhadra.CarryForward));
+        Assert.Equal((300.00m, 39.00m, 500.00m, 65.00m), (bhadra.TaxableSales, bhadra.SalesVat, bhadra.TaxablePurchases, bhadra.PurchaseVat));
+
+        var (start, end) = VatReport.YearRange(2083);
+        var sales = _t.Read(tx => IrdVatReturn.Sales(tx, start, end));
+        Assert.Equal(2, sales.Count);
+        Assert.Equal(("VAT Item", 2m, "Pcs", 180.00m, 23.40m), (sales[0].Items, sales[0].Quantity, sales[0].Unit, sales[0].Taxable, sales[0].Vat));
+        var purchases = _t.Read(tx => IrdVatReturn.Purchases(tx, start, end));
+        Assert.Equal(2, purchases.Count);
+        Assert.Equal(10m, purchases[0].Quantity);
+    }
+
+    [Fact]
     public void FiscalYearRunsShrawanToAsar()
     {
         Assert.Equal(2083, VatReport.FiscalYearOf(D(2026, 8, 1)));

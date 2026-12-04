@@ -62,7 +62,7 @@
 			});
 			toast.success(`✓ ${res.message}`);
 			if (print) window.open(`/api/journal/vouchers/${res.data.id}/pdf/?inline=1`, '_blank');
-			goto(`/journal/${res.data.id}`);
+			goto(`/journal/${res.data.id}`, { replaceState: true });
 		} catch (err) {
 			errors = fieldErrors(err);
 			if (err instanceof ApiError) errors.lines ??= err.message;
