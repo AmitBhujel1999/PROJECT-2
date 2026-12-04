@@ -27,3 +27,27 @@ export function closeCompany(): boolean {
 	wv.postMessage('close-company');
 	return true;
 }
+
+/**
+ * Desktop program: the window's close button calls window.__mlAskClose('company' | 'quit') so the
+ * question shows in the app's own dialog (F2 = Yes, Esc = No) instead of a Windows message box.
+ */
+export function installCloseQuestion(ask: (o: { title: string; message: string; yes: string; no: string }) => Promise<boolean>) {
+	const wv = webview();
+	if (!wv) return;
+	let open = false;
+	(window as unknown as { __mlAskClose?: (kind: string) => string }).__mlAskClose = (kind) => {
+		if (open) return 'open';
+		open = true;
+		const company = kind === 'company';
+		ask(
+			company
+				? { title: 'Close this company?', message: 'You will go back to the sign-in page, where you can choose a company.', yes: 'Close company', no: 'No' }
+				: { title: 'Quit Mero Lekhapal?', message: 'You will need to sign in again next time.', yes: 'Quit', no: 'No' }
+		).then((ok) => {
+			open = false;
+			if (ok) wv.postMessage(company ? 'close-company' : 'quit');
+		});
+		return 'ok';
+	};
+}

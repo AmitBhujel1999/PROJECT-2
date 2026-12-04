@@ -17,14 +17,15 @@ public sealed class WebWindow : Window
     private readonly WebView2 _web = new();
     private readonly bool _isMain;
     private readonly Task _ready;
+    private bool _quitConfirmed;
 
     /// <param name="start">Page to load; null for a window the screens asked to open (it loads itself).</param>
     public WebWindow(Uri? start)
     {
         _isMain = start is not null;
         Title = "Mero Lekhapal";
-        Background = new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A));
-        _web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x0F, 0x17, 0x2A);
+        Background = new SolidColorBrush(Color.FromRgb(0x0E, 0x14, 0x11));
+        _web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x0E, 0x14, 0x11);
         Content = _web;
         if (_isMain)
             RestorePlacement();
@@ -41,18 +42,11 @@ public sealed class WebWindow : Window
                 return;
             // Signed in: the close button first closes the company and goes back to the sign-in
             // page, where another company can be chosen. Closing there quits the program.
-            if (!App.Restarting && SignedInPage())
+            // The question shows in the app's own dialog; the page answers with a web message.
+            if (!App.Restarting && !_quitConfirmed)
             {
                 e.Cancel = true;
-                if (MessageBox.Show(this, "Close this company?\n\nYou will go back to the sign-in page, where you can choose a company.",
-                        "Mero Lekhapal", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) == MessageBoxResult.Yes)
-                    _ = CloseCompany();
-                return;
-            }
-            if (!App.Restarting && MessageBox.Show(this, "Quit Mero Lekhapal?\n\nYou will need to sign in again next time.", "Mero Lekhapal",
-                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
-            {
-                e.Cancel = true;
+                _ = AskClose(SignedInPage());
                 return;
             }
             SavePlacement();
@@ -96,6 +90,13 @@ public sealed class WebWindow : Window
             var msg = e.TryGetWebMessageAsString();
             if (msg == "close-window")
                 Dispatcher.BeginInvoke(Close);
+            // Answer "Quit" in the app's own question (AskClose).
+            else if (msg == "quit")
+                Dispatcher.BeginInvoke(() =>
+                {
+                    _quitConfirmed = true;
+                    Close();
+                });
             // Esc on the dashboard: the page already asked "Close this company?" itself.
             else if (msg == "close-company" && SignedInPage())
                 Dispatcher.BeginInvoke(() => _ = CloseCompany());
@@ -147,6 +148,38 @@ public sealed class WebWindow : Window
     }
 
     /// <summary>Pages shown before signing in; any other page of ours means a company is open.</summary>
+    /// <summary>
+    /// Shows "Close this company?" or "Quit Mero Lekhapal?" in the app's own dialog (lib/desktop.ts).
+    /// Falls back to a Windows message box when the page cannot show it (still loading, or broken).
+    /// </summary>
+    private async Task AskClose(bool company)
+    {
+        string? shown = null;
+        try
+        {
+            shown = await Core.ExecuteScriptAsync(
+                $"window.__mlAskClose ? window.__mlAskClose('{(company ? "company" : "quit")}') : 'none'");
+        }
+        catch (Exception)
+        {
+            // Page not ready.
+        }
+        if (shown is "\"ok\"" or "\"open\"")
+            return;
+        if (company)
+        {
+            if (MessageBox.Show(this, "Close this company?\n\nYou will go back to the sign-in page, where you can choose a company.",
+                    "Mero Lekhapal", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) == MessageBoxResult.Yes)
+                await CloseCompany();
+        }
+        else if (MessageBox.Show(this, "Quit Mero Lekhapal?\n\nYou will need to sign in again next time.", "Mero Lekhapal",
+                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+        {
+            _quitConfirmed = true;
+            Close();
+        }
+    }
+
     private static readonly string[] SignedOutPages = ["/login", "/forgot-password", "/reset-password", "/companies/new", "/link"];
 
     private bool SignedInPage()

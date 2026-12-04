@@ -12,7 +12,7 @@
 		<!-- Phone top bar: back chevron, title, search -->
 		<div class="flex w-full items-center gap-2">
 			{#if back}
-				<a href={back.href} data-back class="no-print -ml-1 rounded p-1" aria-label="Back to {back.label}"><ChevronLeft class="size-5" /></a>
+				<a href={back.href} data-back class="back-button no-print -ml-1 flex items-center gap-0.5 rounded-lg py-1 pl-1 pr-2 text-sm font-medium" aria-label="Back to {back.label}"><ChevronLeft class="size-5" />Back</a>
 			{:else}
 				<img src="/favicon.svg" alt="" class="size-6 shrink-0 rounded" />
 			{/if}
@@ -28,7 +28,9 @@
 	{:else}
 		<div class="min-w-0">
 			{#if back}
-				<a href={back.href} data-back class="no-print mb-1 inline-block text-xs text-muted-foreground hover:text-foreground">← {back.label}</a>
+				<a href={back.href} data-back class="back-button no-print mb-2 inline-flex items-center gap-1 rounded-lg border py-1 pl-1.5 pr-3 text-sm font-medium" title="Back to {back.label} (Esc)" aria-label="Back to {back.label}"
+						><ChevronLeft class="size-4" />Back</a
+					>
 			{/if}
 			<h1 class="truncate text-xl font-semibold tracking-tight sm:text-2xl">{title}</h1>
 			{#if description}<p class="mt-0.5 text-sm text-muted-foreground">{description}</p>{/if}

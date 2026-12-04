@@ -9,10 +9,14 @@
 	import { theme, applyTheme } from '$lib/stores/theme.svelte';
 	import Toaster from '$lib/components/ui/toaster.svelte';
 	import AskHost from '$lib/components/ui/ask-host.svelte';
+	import { ask } from '$lib/stores/ask.svelte';
+	import { installCloseQuestion } from '$lib/desktop';
+	import { onMount } from 'svelte';
 
 	let { children } = $props();
 
 	$effect(() => applyTheme(theme.current));
+	onMount(() => installCloseQuestion(ask));
 
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: 1 } }

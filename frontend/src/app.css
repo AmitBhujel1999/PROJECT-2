@@ -284,12 +284,15 @@
 .window .page-header h1 {
 	@apply text-base sm:text-lg;
 }
-.window .page-header p,
-.window .page-header a[data-back] {
+.window .page-header p {
 	@apply text-white/75;
 }
-.window .page-header a[data-back]:hover {
-	@apply text-white;
+/* "Back" button on the title bar. */
+.page-header a.back-button {
+	@apply border-input bg-background text-foreground transition-colors hover:bg-accent;
+}
+.window .page-header a.back-button {
+	@apply border-white/25 bg-white/10 text-white hover:bg-white/20;
 }
 /* Primary buttons would vanish on the title bar, so invert them. */
 .window .page-header .bg-primary {
@@ -411,8 +414,8 @@
 .m-shell .page-header p {
 	@apply text-xs text-white/60;
 }
-.m-shell .page-header a[data-back] {
-	@apply text-white/70;
+.m-shell .page-header a.back-button {
+	@apply border-0 bg-white/10 text-white;
 }
 .m-shell .page-header .bg-primary {
 	@apply bg-primary text-primary-foreground;
