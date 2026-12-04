@@ -161,6 +161,9 @@
 					<dt class="text-muted-foreground">Subtotal</dt><dd class="num" data-testid="d-subtotal">{money(d.subtotal)}</dd>
 					<dt class="text-muted-foreground">Item discounts</dt><dd class="num" data-testid="d-item-discount">{money(d.item_discount_total)}</dd>
 					<dt class="text-muted-foreground">Invoice discount{#if d.discount_type === 'PERCENTAGE'} ({d.discount_value}%){/if}</dt><dd class="num" data-testid="d-invoice-discount">{money(d.discount_amount)}</dd>
+					{#if Number(d.claim_amount ?? 0) > 0}
+						<dt class="text-muted-foreground">Claim (to income)</dt><dd class="num text-emerald-700" data-testid="d-claim">{money(d.claim_amount ?? '0')}</dd>
+					{/if}
 					<dt class="text-muted-foreground">Taxable amount</dt><dd class="num" data-testid="d-taxable">{money(d.taxable_amount)}</dd>
 					<dt class="text-muted-foreground">{auth.taxLabel}</dt><dd class="num" data-testid="d-tax">{money(d.tax_amount)}</dd>
 					<dt class="border-t pt-2 font-semibold">Grand total</dt><dd class="num border-t pt-2 text-lg font-bold" data-testid="d-total">{money(d.total_amount)}</dd>

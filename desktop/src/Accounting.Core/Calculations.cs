@@ -10,7 +10,8 @@ namespace Accounting.Core;
 ///   Gross Amount - Item Discount     -> Net Item Amount     (per line)
 ///   Sum(Net Item Amounts)            -> Net Subtotal
 ///   Invoice-level Discount           -> allocated to lines pro-rata by net amount
-///   Net Item Amount - Invoice share  -> Taxable Amount      (per line)
+///   Claim (purchases only)           -> allocated the same way, after the invoice discount
+///   Net Item Amount - Invoice share - Claim share -> Taxable Amount (per line)
 ///   Taxable Amount x Line Tax Rate   -> Tax Amount          (per line, rounded)
 ///   Taxable Amount + Tax Amount      -> Line Total
 ///   Sum(line values)                 -> Document totals
@@ -44,6 +45,8 @@ public sealed class LineResult
     public decimal DiscountAmount { get; init; }
     public decimal NetAmount { get; init; }
     public decimal InvoiceDiscountShare { get; set; }
+    /// <summary>This line's part of the bill's claim (purchases): lowers taxable value, booked as income.</summary>
+    public decimal ClaimShare { get; set; }
     public decimal TaxableAmount { get; set; }
     public decimal TaxRate { get; init; }
     public decimal TaxAmount { get; set; }
@@ -60,6 +63,8 @@ public sealed class DocumentTotals
     public decimal DiscountValue { get; init; }
     public decimal DiscountAmount { get; init; }        // invoice-level discount
     public decimal TotalDiscount { get; init; }
+    /// <summary>Claim the supplier gives on a purchase bill: deducted before taxable value, counted as income.</summary>
+    public decimal ClaimAmount { get; init; }
     public decimal TaxableAmount { get; init; }
     public decimal TaxAmount { get; init; }
     public decimal TotalAmount { get; init; }
@@ -118,6 +123,28 @@ public static class Calculations
         };
     }
 
+    /// <summary>Allocate a claim across lines pro-rata by what is left after the invoice discount.</summary>
+    private static void AllocateClaim(decimal amount, List<LineResult> lines)
+    {
+        decimal Left(LineResult l) => l.NetAmount - l.InvoiceDiscountShare;
+        var total = lines.Sum(Left);
+        if (amount <= 0)
+            return;
+        if (amount > total)
+            throw new CalculationError($"Claim ({amount:0.00}) cannot exceed the bill amount before VAT ({Money.Round(total):0.00}).", "INVALID_CLAIM");
+        var allocated = 0m;
+        foreach (var ln in lines)
+        {
+            ln.ClaimShare = total == 0 ? 0 : Money.Round(amount * Left(ln) / total);
+            allocated += ln.ClaimShare;
+        }
+        var remainder = amount - allocated;
+        if (remainder != 0)
+            lines.MaxBy(Left)!.ClaimShare += remainder;
+        if (lines.Any(l => l.ClaimShare > Left(l) || l.ClaimShare < 0))
+            throw new CalculationError("Claim allocation exceeded a line amount.", "INVALID_CLAIM");
+    }
+
     /// <summary>Allocate an invoice discount across lines pro-rata by net amount.</summary>
     private static void Allocate(decimal amount, List<LineResult> lines)
     {
@@ -137,7 +164,8 @@ public static class Calculations
             throw new CalculationError("Invoice discount allocation exceeded a line amount.", "INVALID_DISCOUNT");
     }
 
-    public static DocumentTotals CalculateDocument(IReadOnlyList<LineInput> lines, DiscountType? discountType = null, decimal discountValue = 0m)
+    public static DocumentTotals CalculateDocument(IReadOnlyList<LineInput> lines, DiscountType? discountType = null, decimal discountValue = 0m,
+        decimal claim = 0m)
     {
         if (lines.Count == 0)
             throw new CalculationError("At least one item is required.", "NO_ITEMS");
@@ -147,9 +175,13 @@ public static class Calculations
         var netSubtotal = subtotal - itemDiscounts;
         var invoiceDiscount = ComputeDiscount(netSubtotal, discountType, discountValue, "Invoice discount");
         Allocate(invoiceDiscount, results);
+        if (claim < 0)
+            throw new CalculationError("Claim cannot be negative.", "INVALID_CLAIM");
+        var claimAmount = Money.Round(claim);
+        AllocateClaim(claimAmount, results);
         foreach (var r in results)
         {
-            r.TaxableAmount = Money.Round(r.NetAmount - r.InvoiceDiscountShare);
+            r.TaxableAmount = Money.Round(r.NetAmount - r.InvoiceDiscountShare - r.ClaimShare);
             r.TaxAmount = Money.Round(r.TaxableAmount * r.TaxRate / Money.Hundred);
             r.Total = Money.Round(r.TaxableAmount + r.TaxAmount);
         }
@@ -166,6 +198,7 @@ public static class Calculations
             DiscountValue = hasInvoiceDiscount ? discountValue : 0m,
             DiscountAmount = invoiceDiscount,
             TotalDiscount = Money.Round(itemDiscounts + invoiceDiscount),
+            ClaimAmount = claimAmount,
             TaxableAmount = Money.Round(taxable),
             TaxAmount = Money.Round(tax),
             TotalAmount = Money.Round(taxable + tax),

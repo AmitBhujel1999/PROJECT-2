@@ -19,6 +19,8 @@ export function rowHref(row: StatementRow, kind: 'ledger' | 'category' | 'cash' 
 			return '/payments';
 		case 'expenses':
 			return '/reports/expenses';
+		case 'purchase-claims':
+			return '/purchases';
 	}
 	if (!row.id) return null;
 	if (kind === 'category') return `/reports/expenses?category=${row.id}`;

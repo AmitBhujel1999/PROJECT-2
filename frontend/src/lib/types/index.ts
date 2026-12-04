@@ -123,6 +123,8 @@ export interface TradeDoc {
 	discount_value: Money;
 	discount_amount: Money;
 	total_discount: Money;
+	/** Purchases: supplier claim taken off before VAT, booked as income. */
+	claim_amount?: Money;
 	taxable_amount: Money;
 	tax_amount: Money;
 	total_amount: Money;
@@ -150,6 +152,7 @@ export interface Totals {
 	discount_value: Money;
 	discount_amount: Money;
 	total_discount: Money;
+	claim_amount?: Money;
 	taxable_amount: Money;
 	tax_amount: Money;
 	total_amount: Money;

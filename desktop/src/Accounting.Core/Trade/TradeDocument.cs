@@ -75,6 +75,8 @@ public sealed record TradeLine
     public decimal DiscountValue { get; init; }
     public decimal DiscountAmount { get; init; }
     public decimal InvoiceDiscountShare { get; init; }
+    /// <summary>This line's part of the bill's claim (purchases).</summary>
+    public decimal ClaimShare { get; init; }
     public decimal TaxableAmount { get; init; }
     public decimal TaxRate { get; init; }
     public decimal TaxAmount { get; init; }
@@ -107,6 +109,8 @@ public sealed record TradeDocument
     public decimal DiscountValue { get; init; }
     /// <summary>Invoice-level discount amount.</summary>
     public decimal DiscountAmount { get; init; }
+    /// <summary>Claim given by the supplier on a purchase bill: taken off before VAT, counted as income.</summary>
+    public decimal ClaimAmount { get; init; }
     public decimal TaxableAmount { get; init; }
     public decimal TaxAmount { get; init; }
     public decimal TotalAmount { get; init; }
@@ -167,6 +171,8 @@ public sealed record DocumentInput
     public DateOnly? DueDate { get; init; }
     public DiscountType? DiscountType { get; init; }
     public decimal DiscountValue { get; init; }
+    /// <summary>Purchases only: claim amount in rupees (before VAT), booked as income.</summary>
+    public decimal ClaimAmount { get; init; }
     public string Notes { get; init; } = "";
     public string VendorBillNumber { get; init; } = "";
     public IReadOnlyList<LineItemInput> Items { get; init; } = [];

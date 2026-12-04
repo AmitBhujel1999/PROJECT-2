@@ -28,7 +28,10 @@ public static class TradeApi
             [Number(kind)] = d.Number,
         };
         if (!kind.IsSale)
+        {
             data["vendor_bill_number"] = d.VendorBillNumber;
+            data["claim_amount"] = Json.M(d.ClaimAmount);
+        }
         data["date"] = Json.D(d.Date);
         data["due_date"] = Json.D(d.DueDate);
         data[party] = d.PartyId;
@@ -63,7 +66,7 @@ public static class TradeApi
             ["id"] = l.Id, ["product"] = l.ProductId, ["product_name"] = l.ProductName, ["sku_code"] = l.SkuCode, ["unit"] = l.Unit,
             ["quantity"] = Json.Q(l.Quantity), [kind.IsSale ? "unit_price" : "unit_cost"] = Json.M(l.UnitPrice), ["gross_amount"] = Json.M(l.GrossAmount),
             ["discount_type"] = l.DiscountType.ToCode(), ["discount_value"] = Json.M(l.DiscountValue), ["discount_amount"] = Json.M(l.DiscountAmount),
-            ["invoice_discount_share"] = Json.M(l.InvoiceDiscountShare), ["taxable_amount"] = Json.M(l.TaxableAmount), ["tax_rate"] = Json.R(l.TaxRate),
+            ["invoice_discount_share"] = Json.M(l.InvoiceDiscountShare), ["claim_share"] = Json.M(l.ClaimShare), ["taxable_amount"] = Json.M(l.TaxableAmount), ["tax_rate"] = Json.R(l.TaxRate),
             ["tax_amount"] = Json.M(l.TaxAmount), [kind.IsSale ? "total_price" : "total_cost"] = Json.M(l.LineTotal),
         }).ToList();
         data[prefix + "_pan_vat_no"] = party.PanVatNo;
@@ -123,6 +126,7 @@ public static class TradeApi
             DueDate = b.Date("due_date"),
             DiscountType = DiscountTypes.Parse(b.Str("discount_type")),
             DiscountValue = b.Dec("discount_value") ?? 0,
+            ClaimAmount = b.Dec("claim_amount") ?? 0,
             Notes = b.Str("notes") ?? "",
             VendorBillNumber = b.Str("vendor_bill_number") ?? "",
             Items = items,
@@ -134,7 +138,7 @@ public static class TradeApi
     {
         subtotal = Json.M(t.Subtotal), item_discount_total = Json.M(t.ItemDiscountTotal), net_subtotal = Json.M(t.NetSubtotal),
         discount_type = t.DiscountType.ToCode(), discount_value = Json.M(t.DiscountValue), discount_amount = Json.M(t.DiscountAmount),
-        total_discount = Json.M(t.TotalDiscount), taxable_amount = Json.M(t.TaxableAmount), tax_amount = Json.M(t.TaxAmount),
+        total_discount = Json.M(t.TotalDiscount), claim_amount = Json.M(t.ClaimAmount), taxable_amount = Json.M(t.TaxableAmount), tax_amount = Json.M(t.TaxAmount),
         total_amount = Json.M(t.TotalAmount),
         lines = t.Lines.Select(l =>
         {

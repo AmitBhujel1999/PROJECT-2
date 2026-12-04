@@ -173,10 +173,14 @@ public static class Statements
             .OrderByDescending(r => r.Amount).ToList();
     }
 
+    public const string ClaimIncomeName = "Claims received on purchase bills";
+
     public static ProfitAndLoss ProfitAndLoss(Tx tx, DateOnly? start, DateOnly end)
     {
         var sales = SumActive(tx, "sales", "taxable_amount", start, end);
-        var purchases = SumActive(tx, "purchases", "taxable_amount", start, end);
+        // A claim on a purchase bill lowers its taxable value but counts as income, so purchases are shown before it.
+        var claims = SumActive(tx, "purchases", "claim_amount", start, end);
+        var purchases = Money.Round(SumActive(tx, "purchases", "taxable_amount", start, end) + claims);
         decimal opening, broughtIn;
         if (start is { } s)
         {
@@ -196,6 +200,8 @@ public static class Statements
         var expenses = LedgerMovement(tx, start, end, "EXPENSE");
         var directIncome = income.Where(x => x.Group == "DIRECT_INCOME").Select(x => x.Row).ToList();
         var indirectIncome = income.Where(x => x.Group != "DIRECT_INCOME").Select(x => x.Row).ToList();
+        if (claims != 0)
+            indirectIncome.Insert(0, new StatementRow(0, ClaimIncomeName, claims, "purchase-claims"));
         var directExpenses = expenses.Where(x => x.Group == "DIRECT_EXPENSES").Select(x => x.Row).ToList();
         var indirectLedgers = expenses.Where(x => x.Group != "DIRECT_EXPENSES").Select(x => x.Row).ToList();
         var categories = ExpenseCategories(tx, start, end);
@@ -434,7 +440,7 @@ public static class Statements
         Add("PURCHASES", "Purchase Accounts", Row("Purchases (excluding VAT)", pl.Purchases, link: "purchases"));
         foreach (var (key, rows, sign) in new[] { ("DIRECT_INCOME", pl.DirectIncome, -1), ("DIRECT_EXPENSES", pl.DirectExpenses, 1), ("INDIRECT_INCOME", pl.IndirectIncome, -1) })
             foreach (var r in rows)
-                Add(key, Label(key), Row(r.Name, sign * r.Amount, r.Id, "ledger"));
+                Add(key, Label(key), Row(r.Name, sign * r.Amount, r.Id, r.Link ?? "ledger"));
         foreach (var r in pl.ExpenseCategories)
             Add("INDIRECT_EXPENSES", Label("INDIRECT_EXPENSES"), Row(r.Name, r.Amount, r.Id, "expense-category"));
         foreach (var r in pl.IndirectExpenses)

@@ -173,6 +173,7 @@ public static class DocumentPdf
         [
             ("Total", doc.Subtotal),
             ("Discount", doc.TotalDiscount),
+            .. (doc.ClaimAmount > 0 ? new[] { ("Claim", doc.ClaimAmount) } : []),
             ("Exempted Amount", exempt),
             ("Taxable Amount", doc.TaxableAmount - exempt),
             (s.TaxLabel + (rates.Count == 1 ? $" {rates[0]:0.##}%" : ""), doc.TaxAmount),

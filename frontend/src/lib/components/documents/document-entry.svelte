@@ -70,6 +70,9 @@
 	let rows = $state<Row[]>([newRow()]);
 	let invDiscountType = $state<'' | 'PERCENTAGE' | 'FIXED'>('');
 	let invDiscountValue = $state('');
+	/** Purchases: claim from the supplier, taken off before VAT and counted as income. */
+	let claimOpen = $state(false);
+	let claimValue = $state('');
 	let notes = $state('');
 	let paymentStatus = $state<'UNPAID' | 'PAID' | 'PARTIAL'>('UNPAID');
 	let paidAmount = $state('');
@@ -108,6 +111,8 @@
 		rows = [newRow()];
 		invDiscountType = '';
 		invDiscountValue = '';
+		claimOpen = false;
+		claimValue = '';
 		notes = '';
 		paidAmount = '';
 		paymentRef = '';
@@ -151,6 +156,8 @@
 			vendorBillNumber = d.vendor_bill_number ?? '';
 			invDiscountType = d.discount_type ?? '';
 			invDiscountValue = d.discount_type ? String(Number(d.discount_value)) : '';
+			claimValue = Number(d.claim_amount ?? 0) > 0 ? String(Number(d.claim_amount)) : '';
+			claimOpen = claimValue !== '';
 			notes = d.notes ?? '';
 			const own: Record<number, number> = {};
 			rows = (d.items ?? []).map((l) => {
@@ -350,6 +357,7 @@
 			date,
 			discount_type: invDiscountType || null,
 			discount_value: invDiscountType ? invDiscountValue || '0' : '0',
+			...(isSale ? {} : { claim_amount: claimOpen ? claimValue || '0' : '0' }),
 			notes,
 			items: validRows.map((r) => ({
 				product: r.product,
@@ -668,10 +676,28 @@
 					<Input id="inv-dval" type="number" min="0" step="0.01" bind:value={invDiscountValue} oninput={schedulePreview} disabled={!invDiscountType} class="text-right" />
 				</Field>
 			</div>
+			{#if !isSale}
+				{#if claimOpen}
+					<div class="mb-3 rounded-lg border border-dashed border-primary/40 bg-accent/40 p-2.5">
+						<Field label="Claim ({auth.currency}) — added to income" for="claim">
+							<div class="flex gap-2">
+								<Input id="claim" type="number" min="0" step="0.01" bind:value={claimValue} oninput={schedulePreview} class="text-right" placeholder="0.00" data-testid="claim-amount" />
+								<Button variant="ghost" size="sm" class="h-9 shrink-0" onclick={() => { claimOpen = false; claimValue = ''; schedulePreview(); }} aria-label="Remove claim">Remove</Button>
+							</div>
+						</Field>
+						<p class="mt-1 text-[11px] text-muted-foreground">Taken off the bill before {auth.taxLabel}. Shown as income in Profit &amp; Loss, not as a lower purchase cost.</p>
+					</div>
+				{:else}
+					<Button variant="outline" size="sm" class="mb-3 w-full border-dashed" onclick={() => { claimOpen = true; setTimeout(() => document.getElementById('claim')?.focus(), 0); }} data-testid="add-claim">+ Claim (scheme / supplier claim)</Button>
+				{/if}
+			{/if}
 			<dl class="grid grid-cols-2 gap-y-1.5 text-sm" data-testid="entry-totals">
 				<dt class="text-muted-foreground">Subtotal</dt><dd class="num" data-testid="t-subtotal">{money(totals?.subtotal ?? '0')}</dd>
 				<dt class="text-muted-foreground">Item discounts</dt><dd class="num" data-testid="t-item-discount">{money(totals?.item_discount_total ?? '0')}</dd>
 				<dt class="text-muted-foreground">Invoice discount</dt><dd class="num" data-testid="t-invoice-discount">{money(totals?.discount_amount ?? '0')}</dd>
+				{#if !isSale && Number(totals?.claim_amount ?? 0) > 0}
+					<dt class="text-muted-foreground">Claim (to income)</dt><dd class="num text-emerald-700" data-testid="t-claim">−{money(totals?.claim_amount ?? '0')}</dd>
+				{/if}
 				<dt class="text-muted-foreground">Taxable amount</dt><dd class="num" data-testid="t-taxable">{money(totals?.taxable_amount ?? '0')}</dd>
 				<dt class="text-muted-foreground">{auth.taxLabel}</dt><dd class="num" data-testid="t-tax">{money(totals?.tax_amount ?? '0')}</dd>
 				<dt class="mt-1 border-t pt-2 font-semibold">GRAND TOTAL</dt>

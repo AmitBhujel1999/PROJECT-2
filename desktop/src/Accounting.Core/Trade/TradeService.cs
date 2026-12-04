@@ -33,6 +33,8 @@ public static class TradeService
             throw new ValidationError("due_date", "Due date cannot be before the document date.");
         if (input.DiscountValue < 0)
             throw new ValidationError("discount_value", "Ensure this value is greater than or equal to 0.");
+        if (input.ClaimAmount < 0)
+            throw new ValidationError("claim_amount", "Ensure this value is greater than or equal to 0.");
         if (input.Notes.Length > 2000)
             throw new ValidationError("notes", "Ensure this field has no more than 2000 characters.");
         if (input.VendorBillNumber.Length > 60)
@@ -78,7 +80,7 @@ public static class TradeService
         Calculations.CalculateDocument(
             input.Items.Select(i => new LineInput(i.Quantity, i.UnitPrice ?? kind.DefaultPrice(products[i.ProductId]),
                 products[i.ProductId].TaxRate, i.DiscountType, i.DiscountValue, products[i.ProductId])).ToList(),
-            input.DiscountType, input.DiscountValue);
+            input.DiscountType, input.DiscountValue, kind.IsSale ? 0m : input.ClaimAmount);
 
     private static DateOnly ResolveDueDate(Actor actor, DateOnly date, DateOnly? requested, int creditDays)
     {
@@ -159,15 +161,15 @@ public static class TradeService
         var id = tx.Insert(
             $"""
             INSERT INTO {kind.Table} (number, party_id, {(kind.IsSale ? "" : "vendor_bill_number, ")}date, due_date, subtotal, item_discount_total,
-                discount_type, discount_value, discount_amount, taxable_amount, tax_amount, total_amount, notes, created_by)
+                discount_type, discount_value, discount_amount, {(kind.IsSale ? "" : "claim_amount, ")}taxable_amount, tax_amount, total_amount, notes, created_by)
             VALUES (@number, @partyId, {(kind.IsSale ? "" : "@vendorBillNumber, ")}@date, @dueDate, @subtotal, @itemDiscounts,
-                @discountType, @discountValue, @discountAmount, @taxable, @tax, @total, @notes, @UserId)
+                @discountType, @discountValue, @discountAmount, {(kind.IsSale ? "" : "@claim, ")}@taxable, @tax, @total, @notes, @UserId)
             """, new
             {
                 number, partyId = party.Id, vendorBillNumber = input.VendorBillNumber.Trim(), date = input.Date, dueDate,
                 subtotal = Money.ToPaisa(totals.Subtotal), itemDiscounts = Money.ToPaisa(totals.ItemDiscountTotal),
                 discountType = totals.DiscountType.ToCode(), discountValue = Money.ToPaisa(totals.DiscountValue),
-                discountAmount = Money.ToPaisa(totals.DiscountAmount), taxable = Money.ToPaisa(totals.TaxableAmount),
+                discountAmount = Money.ToPaisa(totals.DiscountAmount), claim = Money.ToPaisa(totals.ClaimAmount), taxable = Money.ToPaisa(totals.TaxableAmount),
                 tax = Money.ToPaisa(totals.TaxAmount), total = Money.ToPaisa(totals.TotalAmount), notes = input.Notes.Trim(), actor.UserId,
             });
         InsertLines(tx, actor, kind, id, number, party, input.Date, totals, revision: 0);
@@ -188,22 +190,23 @@ public static class TradeService
             tx.Execute(
                 $"""
                 INSERT INTO {kind.ItemsTable} (document_id, revision, product_id, quantity, unit_price, gross_amount, discount_type, discount_value,
-                    discount_amount, invoice_discount_share, taxable_amount, tax_rate, tax_amount, line_total)
+                    discount_amount, invoice_discount_share, {(kind.IsSale ? "" : "claim_share, ")}taxable_amount, tax_rate, tax_amount, line_total)
                 VALUES (@id, @revision, @productId, @quantity, @unitPrice, @gross, @discountType, @discountValue, @discountAmount, @share,
-                    @taxable, @taxRate, @tax, @total)
+                    {(kind.IsSale ? "" : "@claimShare, ")}@taxable, @taxRate, @tax, @total)
                 """, new
                 {
                     id, revision, productId = product.Id, quantity = Money.ToMilli(line.Quantity), unitPrice = Money.ToPaisa(line.UnitPrice),
                     gross = Money.ToPaisa(line.GrossAmount), discountType = line.DiscountType.ToCode(),
                     discountValue = Money.ToPaisa(line.DiscountValue), discountAmount = Money.ToPaisa(line.DiscountAmount),
-                    share = Money.ToPaisa(line.InvoiceDiscountShare), taxable = Money.ToPaisa(line.TaxableAmount),
+                    share = Money.ToPaisa(line.InvoiceDiscountShare), claimShare = Money.ToPaisa(line.ClaimShare), taxable = Money.ToPaisa(line.TaxableAmount),
                     taxRate = Money.ToPaisa(line.TaxRate), tax = Money.ToPaisa(line.TaxAmount), total = Money.ToPaisa(line.Total),
                 });
-            // Purchases carry the net landed cost per unit (after all discounts, excluding recoverable VAT).
+            // Purchases carry the net landed cost per unit (after all discounts, excluding recoverable VAT). A claim is
+            // counted as income, not as a lower cost, so it is added back here.
             InventoryService.PostMovement(tx, actor, product, date, kind.Movement,
                 quantityIn: kind.IsSale ? 0 : line.Quantity, quantityOut: kind.IsSale ? line.Quantity : 0,
                 referenceType: kind.ReferenceType, referenceId: id, referenceNumber: number,
-                unitCost: kind.IsSale ? product.PurchasePrice : Money.Round(line.TaxableAmount / line.Quantity),
+                unitCost: kind.IsSale ? product.PurchasePrice : Money.Round((line.TaxableAmount + line.ClaimShare) / line.Quantity),
                 notes: kind.IsSale ? $"Sale to {party.Name}" : $"Purchase from {party.Name}");
         }
     }
@@ -245,7 +248,7 @@ public static class TradeService
             $"""
             UPDATE {kind.Table} SET party_id = @partyId, {(kind.IsSale ? "" : "vendor_bill_number = @vendorBillNumber, ")}date = @date,
                 due_date = @dueDate, subtotal = @subtotal, item_discount_total = @itemDiscounts, discount_type = @discountType,
-                discount_value = @discountValue, discount_amount = @discountAmount, taxable_amount = @taxable, tax_amount = @tax,
+                discount_value = @discountValue, discount_amount = @discountAmount, {(kind.IsSale ? "" : "claim_amount = @claim, ")}taxable_amount = @taxable, tax_amount = @tax,
                 total_amount = @total, amount_paid = MIN(amount_paid, @total), notes = @notes, revision = @revision,
                 edited_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
             WHERE id = @id
@@ -254,7 +257,7 @@ public static class TradeService
                 id, partyId = party.Id, vendorBillNumber = input.VendorBillNumber.Trim(), date = input.Date, dueDate,
                 subtotal = Money.ToPaisa(totals.Subtotal), itemDiscounts = Money.ToPaisa(totals.ItemDiscountTotal),
                 discountType = totals.DiscountType.ToCode(), discountValue = Money.ToPaisa(totals.DiscountValue),
-                discountAmount = Money.ToPaisa(totals.DiscountAmount), taxable = Money.ToPaisa(totals.TaxableAmount),
+                discountAmount = Money.ToPaisa(totals.DiscountAmount), claim = Money.ToPaisa(totals.ClaimAmount), taxable = Money.ToPaisa(totals.TaxableAmount),
                 tax = Money.ToPaisa(totals.TaxAmount), total = Money.ToPaisa(totals.TotalAmount), notes = input.Notes.Trim(), revision,
             });
         InsertLines(tx, actor, kind, id, before.Number, party, input.Date, totals, revision);
@@ -408,6 +411,7 @@ public static class TradeService
                 DiscountValue = r.Money("discount_value"),
                 DiscountAmount = r.Money("discount_amount"),
                 InvoiceDiscountShare = r.Money("invoice_discount_share"),
+                ClaimShare = r.Has("claim_share") ? r.Money("claim_share") : 0,
                 TaxableAmount = r.Money("taxable_amount"),
                 TaxRate = r.Rate("tax_rate"),
                 TaxAmount = r.Money("tax_amount"),
@@ -464,6 +468,7 @@ public static class TradeService
         DiscountType = DiscountTypes.Parse(r.NullableStr("discount_type")),
         DiscountValue = r.Money("discount_value"),
         DiscountAmount = r.Money("discount_amount"),
+        ClaimAmount = r.Has("claim_amount") ? r.Money("claim_amount") : 0,
         TaxableAmount = r.Money("taxable_amount"),
         TaxAmount = r.Money("tax_amount"),
         TotalAmount = r.Money("total_amount"),

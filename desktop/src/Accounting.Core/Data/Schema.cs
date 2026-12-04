@@ -423,6 +423,13 @@ internal static class Schema
         CREATE INDEX sale_items_document_revision ON sale_items (document_id, revision);
         CREATE INDEX purchase_items_document_revision ON purchase_items (document_id, revision);
         """,
+
+        // 10: claim on a purchase bill: deducted before the taxable value (so VAT is on the lower amount) and
+        // counted as income instead of lowering the purchase cost. claim_share is each line's part of it.
+        """
+        ALTER TABLE purchases ADD COLUMN claim_amount INTEGER NOT NULL DEFAULT 0 CHECK (claim_amount >= 0);
+        ALTER TABLE purchase_items ADD COLUMN claim_share INTEGER NOT NULL DEFAULT 0 CHECK (claim_share >= 0);
+        """,
     ];
 
     private const string Now = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
