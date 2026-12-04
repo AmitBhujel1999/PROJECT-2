@@ -24,8 +24,6 @@
 	let { children }: { children: Snippet } = $props();
 
 	let openMenu = $state<string | null>(null);
-	/** Menu names show only on the dashboard; elsewhere Alt+letter brings them back while a menu is open. */
-	const showMenus = $derived(page.url.pathname === '/dashboard' || openMenu !== null);
 	// Position in the browser history (SvelteKit keeps it in history.state); Esc goes back only to pages opened in the app.
 	const historyIndex = () => Number((history.state as Record<string, unknown> | null)?.['sveltekit:history'] ?? 0);
 	const firstIndex = historyIndex();
@@ -203,11 +201,9 @@
 {:else}
 	<div class="flex min-h-screen flex-col">
 		<header class:show-keys={altHeld} class="menubar no-print sticky top-0 z-30 flex h-10 items-center gap-1 px-2 sm:px-3">
-			<a href="/dashboard" class="mr-1 flex shrink-0 items-center gap-2 rounded px-1 py-0.5 text-[13px] font-semibold text-sidebar-foreground hover:bg-sidebar-accent" title="Dashboard" data-testid="home-link"
-				><img src="/favicon.svg" alt="Mero Lekhapal" class="size-6 rounded" />{#if !showMenus}<span>Dashboard</span>{/if}</a
-			>
+			<a href="/dashboard" class="mr-1 shrink-0" title="Dashboard"><img src="/favicon.svg" alt="Mero Lekhapal" class="size-6 rounded" /></a>
 
-			<nav class="flex items-center" class:hidden={!showMenus} aria-label="Main navigation" data-testid="menu-names">
+			<nav class="flex items-center" aria-label="Main navigation">
 				{#each menus as menu (menu.label)}
 					{@const l = label(menu.label, menu.key)}
 					<div class="relative">

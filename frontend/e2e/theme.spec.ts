@@ -28,23 +28,3 @@ test('dark mode and menu letter underlines', async ({ page }) => {
 	await page.getByTestId('theme-toggle').click();
 	await expect(html).not.toHaveClass(/dark/);
 });
-
-/** Menu names show only on the dashboard; on other pages Alt+letter still opens a menu. */
-test('menu names hidden outside the dashboard', async ({ page }) => {
-	await login(page);
-	const dates = page.getByRole('dialog', { name: 'Choose date system' });
-	if (await dates.isVisible().catch(() => false)) await dates.getByRole('button', { name: 'Continue' }).click();
-	const names = page.getByTestId('menu-names');
-	await expect(names).toBeVisible();
-	await page.goto('/purchases');
-	await expect(names).toBeHidden();
-	await page.locator('body').click({ position: { x: 5, y: 500 } });
-	await page.keyboard.press('Alt+r');
-	await expect(names).toBeVisible();
-	await expect(page.locator('.menu-panel')).toBeVisible();
-	await page.keyboard.press('Escape');
-	await expect(names).toBeHidden();
-	await page.getByTestId('home-link').click();
-	await expect(page).toHaveURL(/dashboard/);
-	await expect(names).toBeVisible();
-});
