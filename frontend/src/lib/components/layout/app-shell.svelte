@@ -50,7 +50,7 @@
 	// The dashboard keeps its own full-width layout; every other page sits in a window (desktop only).
 	const bare = $derived(page.url.pathname === '/dashboard');
 	// Entry forms have their own save bar on phones, so the bottom navigation steps aside.
-	const entryForm = $derived(/\/new$/.test(page.url.pathname));
+	const entryForm = $derived(/\/(new|edit)$/.test(page.url.pathname));
 	const fiscalYear = $derived(nepaliFiscalYear());
 
 	$effect(() => {
