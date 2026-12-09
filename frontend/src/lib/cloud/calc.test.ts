@@ -68,4 +68,12 @@ describe('phone totals match the PC', () => {
 	});
 
 	it('no items rejected', () => expect(() => calculate([], null, 0)).toThrow());
+
+	// Mirrors PurchaseClaimTests.ClaimLowersTaxableAndIsIncome.
+	it('claim comes off before VAT, shared by what is left of each line', () => {
+		const t = calculate([line(10, 100, 13), line(30, 100, 13)], null, 0, '400');
+		expect([m(t.claim), m(t.taxable), m(t.tax), m(t.total)]).toEqual(['400.00', '3600.00', '468.00', '4068.00']);
+		expect(t.lines.map((l) => m(l.claimShare))).toEqual(['100.00', '300.00']);
+		expect(() => calculate([line(1, 100, 13)], null, 0, '5000')).toThrow(expect.objectContaining({ code: 'INVALID_CLAIM' }));
+	});
 });

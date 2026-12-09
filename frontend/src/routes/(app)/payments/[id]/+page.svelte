@@ -5,5 +5,5 @@
 
 <svelte:head><title>Payments · Mero Lekhapal</title></svelte:head>
 {#key page.params.id}
-	<PaymentDetail kind="payment" id={Number(page.params.id)} />
+	<PaymentDetail kind="payment" id={page.params.id?.startsWith('p-') ? page.params.id : Number(page.params.id)} />
 {/key}

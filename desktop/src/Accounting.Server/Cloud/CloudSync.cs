@@ -293,8 +293,9 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
             tx.Rows("SELECT * FROM cloud_devices").Select(r => (Uid: r.Str("uid"), Name: r.Str("name"), Me: r.Str("me"), Perms: r.Str("perms"), Prefix: r.Str("prefix"))).ToList(),
             tx.Query<string>("SELECT number FROM sales WHERE number LIKE 'M%' UNION ALL SELECT number FROM customer_receipts WHERE number LIKE 'M%' UNION ALL SELECT number FROM cloud_inbox").ToList()));
         // The next free number of each phone's series (after everything booked or received).
-        long Next(string prefix, bool receipt) => numbers
-            .Where(n => n.StartsWith(prefix + (receipt ? "-R-" : "-")) && n.Length == prefix.Length + (receipt ? 9 : 7))
+        // tag "" = sales, "R-" = receipts, "Q-" = everything else waiting under a queue number.
+        long Next(string prefix, string tag) => numbers
+            .Where(n => n.StartsWith(prefix + "-" + tag) && n.Length == prefix.Length + 7 + tag.Length)
             .Select(n => long.TryParse(n[^6..], out var k) ? k : 0).DefaultIfEmpty(0).Max() + 1;
         var members = new JsonObject();
         foreach (var d in devices)
@@ -304,8 +305,9 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
                 ["me"] = Firebase.Str(d.Me),
                 ["perms"] = Firebase.Array(d.Perms.Split(',', StringSplitOptions.RemoveEmptyEntries)),
                 ["prefix"] = Firebase.Str(d.Prefix),
-                ["next_sale"] = Firebase.Int(d.Prefix.Length > 0 ? Next(d.Prefix, false) : 1),
-                ["next_receipt"] = Firebase.Int(d.Prefix.Length > 0 ? Next(d.Prefix, true) : 1),
+                ["next_sale"] = Firebase.Int(d.Prefix.Length > 0 ? Next(d.Prefix, "") : 1),
+                ["next_receipt"] = Firebase.Int(d.Prefix.Length > 0 ? Next(d.Prefix, "R-") : 1),
+                ["next_queue"] = Firebase.Int(d.Prefix.Length > 0 ? Next(d.Prefix, "Q-") : 1),
             });
         return firebase.Update($"books/{book}", new JsonObject
         {
@@ -317,18 +319,34 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
         });
     }
 
-    // ------------------------------------------------------------------ sales and receipts made on phones
+    // ------------------------------------------------------------------ entries made on phones
 
     /// <summary>
-    /// Take the phones' new sales/receipts out of Firebase (books/{book}/outbox) into the inbox here,
-    /// then book each one as the phone's user, keeping the number the phone gave it. The result goes
-    /// back to the phone (books/{book}/results/{number}). Returns true when anything was booked.
+    /// What a phone may make away from the shop, and where it is booked. Sales and receipts keep the
+    /// number the phone gave them (M1-000001 / M1-R-000001, printed for the customer); everything else
+    /// waits under a queue number (M1-Q-000001) and gets its own number here when booked.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> EntryPaths = new Dictionary<string, string>
+    {
+        ["sale"] = "sales/", ["receipt"] = "customer-receipts/", ["purchase"] = "purchases/", ["payment"] = "vendor-payments/",
+        ["expense"] = "expenses/", ["journal"] = "journal/vouchers/", ["contra"] = "cash-bank/contras/",
+        ["customer"] = "customers/", ["vendor"] = "vendors/", ["product"] = "products/",
+    };
+
+    /// <summary>
+    /// Take the phones' new entries out of Firebase (books/{book}/outbox) into the inbox here, then book
+    /// each one as the phone's user, in the order the phone made them. An entry may name another one still
+    /// waiting ("p-M1-Q-000001", e.g. a purchase from a vendor added on the phone): that one is booked first
+    /// and its new id put in. The result goes back to the phone (books/{book}/results/{number}).
+    /// Returns true when anything was booked.
     /// </summary>
     private async Task<bool> BookPhoneEntriesAsync(string slug, Database db, string book, FirebaseSession session, CancellationToken ct)
     {
         var docs = await firebase.ListAsync(session.IdToken, $"books/{book}/outbox", ct);
+        var results = new List<JsonObject>();
         if (docs.Count > 0)
         {
+            var refused = new List<(string Number, string Uid, string Message)>();
             db.Write(tx =>
             {
                 foreach (var doc in docs)
@@ -337,58 +355,145 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
                     var number = name[(name.LastIndexOf('/') + 1)..];
                     var uid = Firebase.FieldString(doc, "uid") ?? "";
                     var userId = tx.Scalar<long?>("SELECT user_id FROM cloud_devices WHERE uid = @uid", new { uid });
+                    var kind = Firebase.FieldString(doc, "kind") ?? "";
+                    var message = userId is null ? "This phone is no longer linked." : !EntryPaths.ContainsKey(kind) ? "This kind of entry cannot be made on a phone." : "";
+                    if (message.Length > 0 && tx.Scalar<long>("SELECT COUNT(*) FROM cloud_inbox WHERE number = @number", new { number }) == 0)
+                        refused.Add((number, uid, message));
                     tx.Execute(
                         """
-                        INSERT INTO cloud_inbox (number, uid, user_id, kind, body, device, status, message)
-                        VALUES (@number, @uid, @userId, @kind, @body, @device, @status, @message)
+                        INSERT INTO cloud_inbox (number, uid, user_id, kind, body, device, status, message, created)
+                        VALUES (@number, @uid, @userId, @kind, @body, @device, @status, @message, @created)
                         ON CONFLICT (number) DO NOTHING
                         """,
                         new
                         {
-                            number, uid, userId, kind = Firebase.FieldString(doc, "kind") == "receipt" ? "receipt" : "sale",
+                            number, uid, userId, kind = kind.Length > 0 ? kind : "sale",
                             body = Firebase.FieldString(doc, "body") ?? "{}", device = Firebase.FieldString(doc, "device") ?? "",
-                            status = userId is null ? "failed" : "new", message = userId is null ? "This phone is no longer linked." : "",
+                            status = message.Length > 0 ? "failed" : "new", message,
+                            created = doc["fields"]?["created"]?["timestampValue"]?.GetValue<string>() ?? "",
                         });
                 }
                 return 0;
             });
             await firebase.CommitAsync(session.IdToken,
                 docs.Select(d => firebase.Delete($"books/{book}/outbox/{d["name"]!.GetValue<string>().Split('/')[^1]}")).ToList(), ct);
+            results.AddRange(refused.Select(r => Outcome(book, r.Number, r.Uid, false, r.Message, null)));
         }
 
-        var waiting = db.Read(tx => tx.Rows("SELECT * FROM cloud_inbox WHERE status = 'new' ORDER BY received_at, number")
+        var waiting = db.Read(tx => tx.Rows("SELECT * FROM cloud_inbox WHERE status = 'new' ORDER BY created, received_at, number")
             .Select(r => (Number: r.Str("number"), Uid: r.Str("uid"), UserId: r.Long("user_id"), Kind: r.Str("kind"), Body: r.Str("body"))).ToList());
-        var results = new List<JsonObject>();
+        var booked = 0;
+        // Oldest first; an entry that needs a newer one (e.g. its new vendor) waits for it and is then booked next.
+        for (var progress = true; progress && waiting.Count > 0;)
+        {
+            progress = false;
+            foreach (var e in waiting.ToList())
+            {
+                JsonObject body;
+                try
+                {
+                    body = JsonNode.Parse(e.Body) as JsonObject ?? new JsonObject();
+                }
+                catch (JsonException)
+                {
+                    body = new JsonObject();
+                }
+                var (refs, missing) = Resolve(db, body, e.Number);
+                if (refs == Refs.Waiting)
+                    continue;
+                bool ok;
+                string message;
+                long? id = null;
+                if (refs == Refs.Failed)
+                    (ok, message) = (false, $"It uses {missing}, which could not be booked. Fix that one and press Try again on both.");
+                else
+                {
+                    if (e.Kind is "sale" or "receipt")
+                        body["number"] = e.Number;
+                    (ok, message, id) = await PostAsync(slug, EntryPaths.GetValueOrDefault(e.Kind, "sales/"), body, e.UserId, ct);
+                    if (!ok && message.Contains("ALREADY_BOOKED"))
+                        (ok, message) = (true, "Already booked.");
+                }
+                db.Write(tx => tx.Execute(
+                    "UPDATE cloud_inbox SET status = @status, message = @message, doc_id = @id, booked_at = CASE WHEN @ok THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END WHERE number = @number",
+                    new { status = ok ? "booked" : "failed", message = ok ? "" : message, id, ok, number = e.Number }));
+                results.Add(Outcome(book, e.Number, e.Uid, ok, message, id));
+                waiting.Remove(e);
+                progress = true;
+                booked++;
+                // Start again from the oldest: an entry that was waiting for this one goes before newer ones.
+                break;
+            }
+        }
+        // Still waiting on an entry that is not here at all (or on each other): tell the phone.
         foreach (var e in waiting)
         {
-            JsonObject body;
-            try
-            {
-                body = JsonNode.Parse(e.Body) as JsonObject ?? new JsonObject();
-            }
-            catch (JsonException)
-            {
-                body = new JsonObject();
-            }
-            body["number"] = e.Number;
-            var (ok, message, id) = await PostAsync(slug, e.Kind == "sale" ? "sales/" : "customer-receipts/", body, e.UserId, ct);
-            if (!ok && message.Contains("ALREADY_BOOKED"))
-                (ok, message) = (true, "Already booked.");
-            db.Write(tx => tx.Execute(
-                "UPDATE cloud_inbox SET status = @status, message = @message, doc_id = @id, booked_at = CASE WHEN @ok THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END WHERE number = @number",
-                new { status = ok ? "booked" : "failed", message = ok ? "" : message, id, ok, number = e.Number }));
-            results.Add(firebase.Update($"books/{book}/results/{e.Number}", new JsonObject
-            {
-                ["uid"] = Firebase.Str(e.Uid),
-                ["status"] = Firebase.Str(ok ? "booked" : "failed"),
-                ["message"] = Firebase.Str(ok ? "" : message),
-                ["id"] = Firebase.Int(id ?? 0),
-                ["at"] = Firebase.Time(DateTime.UtcNow),
-            }));
+            const string message = "It uses an entry from the phone that has not reached the computer.";
+            db.Write(tx => tx.Execute("UPDATE cloud_inbox SET status = 'failed', message = @message WHERE number = @number", new { message, number = e.Number }));
+            results.Add(Outcome(book, e.Number, e.Uid, false, message, null));
         }
         if (results.Count > 0)
             await firebase.CommitAsync(session.IdToken, results, ct);
-        return waiting.Count > 0;
+        return booked > 0;
+    }
+
+    /// <summary>books/{book}/results/{number}: what happened to an entry, for the phone that made it.</summary>
+    private JsonObject Outcome(string book, string number, string uid, bool ok, string message, long? id) =>
+        firebase.Update($"books/{book}/results/{number}", new JsonObject
+        {
+            ["uid"] = Firebase.Str(uid),
+            ["status"] = Firebase.Str(ok ? "booked" : "failed"),
+            ["message"] = Firebase.Str(ok ? "" : message),
+            ["id"] = Firebase.Int(id ?? 0),
+            ["at"] = Firebase.Time(DateTime.UtcNow),
+        });
+
+    private enum Refs { Ready, Waiting, Failed }
+
+    private static readonly System.Text.RegularExpressions.Regex PendingRef = new(@"^([a-z]+:)?p-(M\d+-[A-Z0-9-]+)$");
+
+    /// <summary>Put the booked id in place of every "p-NUMBER" in the body (an entry made on a phone).</summary>
+    private static (Refs State, string Missing) Resolve(Database db, JsonNode? node, string self)
+    {
+        var state = Refs.Ready;
+        var missing = "";
+        void Walk(JsonNode? n, Action<JsonNode> replace)
+        {
+            switch (n)
+            {
+                case JsonObject o:
+                    foreach (var key in o.Select(kv => kv.Key).ToList())
+                        Walk(o[key], v => o[key] = v);
+                    break;
+                case JsonArray a:
+                    for (var i = 0; i < a.Count; i++)
+                    {
+                        var k = i;
+                        Walk(a[k], v => a[k] = v);
+                    }
+                    break;
+                case JsonValue v when v.TryGetValue<string>(out var s) && PendingRef.Match(s) is { Success: true } m && m.Groups[2].Value != self:
+                    // "p-M1-Q-000001" (a party, item, ...) or "party:p-M1-Q-000001" (a journal account key).
+                    var number = m.Groups[2].Value;
+                    var prefix = m.Groups[1].Value;
+                    var row = db.Read(tx => tx.Rows("SELECT status, doc_id FROM cloud_inbox WHERE number = @number", new { number }).FirstOrDefault());
+                    if (row is null)
+                    {
+                        // Not here yet (still in Firebase): wait for it, unless something already failed.
+                        if (state == Refs.Ready)
+                            (state, missing) = (Refs.Waiting, number);
+                    }
+                    else if (row.Str("status") == "booked" && row.Long("doc_id") is long id && id > 0)
+                        replace(prefix.Length > 0 ? JsonValue.Create($"{prefix}{id}") : JsonValue.Create(id));
+                    else if (row.Str("status") == "failed")
+                        (state, missing) = (Refs.Failed, number);
+                    else if (state == Refs.Ready)
+                        (state, missing) = (Refs.Waiting, number);
+                    break;
+            }
+        }
+        Walk(node, _ => { });
+        return (state, missing);
     }
 
     /// <summary>POST to this server as the given user; (ok, error message, new record id).</summary>

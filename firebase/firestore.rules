@@ -34,16 +34,29 @@ service cloud.firestore {
         allow write: if isOwner(b);
       }
 
-      // A sale or receipt made on a phone, waiting for the PC to book it. The document id is the
-      // number the phone gave it, in the phone's own series (M1-000001 / M1-R-000001).
+      // An entry made on a phone, waiting for the PC to book it. The document id is the number the
+      // phone gave it, in the phone's own series: sales M1-000001, receipts M1-R-000001, everything
+      // else M1-Q-000001 (it gets its real number on the PC). Each kind needs its permission.
+      function perms(b) {
+        return book(b).members[request.auth.uid].perms;
+      }
+      function kindAllowed(b, number, kind) {
+        return (kind == 'sale' && number.matches('.*-[0-9]{6}') && !number.matches('.*-[RQ]-.*') && 'sales.create' in perms(b))
+          || (kind == 'receipt' && number.matches('.*-R-.*') && 'receipts.create' in perms(b))
+          || (number.matches('.*-Q-.*') && (
+                (kind == 'purchase' && 'purchases.create' in perms(b))
+             || (kind == 'payment' && 'payments.create' in perms(b))
+             || (kind == 'expense' && 'expenses.create' in perms(b))
+             || (kind == 'journal' && 'journal.create' in perms(b))
+             || (kind == 'contra' && 'contra.create' in perms(b))
+             || ((kind == 'customer' || kind == 'vendor') && 'parties.create' in perms(b))
+             || (kind == 'product' && 'products.manage' in perms(b))));
+      }
       match /outbox/{number} {
         allow create: if isMember(b) && book(b).entry == true
           && request.resource.data.uid == request.auth.uid
-          && number.matches(book(b).members[request.auth.uid].prefix + '-(R-)?[0-9]{6}')
-          && ((request.resource.data.kind == 'sale' && !number.matches('.*-R-.*')
-                && 'sales.create' in book(b).members[request.auth.uid].perms)
-              || (request.resource.data.kind == 'receipt' && number.matches('.*-R-.*')
-                && 'receipts.create' in book(b).members[request.auth.uid].perms));
+          && number.matches(book(b).members[request.auth.uid].prefix + '-([RQ]-)?[0-9]{6}')
+          && kindAllowed(b, number, request.resource.data.kind);
         allow get, list, delete: if isOwner(b);
       }
 

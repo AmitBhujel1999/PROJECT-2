@@ -16,7 +16,7 @@
 	}
 	interface InboxItem {
 		number: string;
-		kind: 'sale' | 'receipt';
+		kind: string;
 		device: string;
 		status: 'new' | 'booked' | 'failed';
 		message: string;
@@ -99,7 +99,12 @@
 	const syncNow = () => run(() => api.post<Status>('cloud/sync/'));
 	const toggleEntry = () => run(() => api.post<Status>('cloud/entry/', { enabled: !status?.phone_entry }));
 	const retry = (i: InboxItem) => run(() => api.post<Status>(`cloud/inbox/${i.number}/retry/`));
-	const link = (i: InboxItem) => (i.kind === 'sale' ? `/sales/${i.doc_id}` : `/receipts/${i.doc_id}`);
+	const KINDS: Record<string, [string, string]> = {
+		sale: ['Sale', '/sales'], receipt: ['Receipt', '/receipts'], purchase: ['Purchase', '/purchases'], payment: ['Payment', '/payments'],
+		expense: ['Expense', '/expenses'], journal: ['Journal voucher', '/journal'], contra: ['Contra', '/cash-bank/contra'],
+		customer: ['New customer', '/customers'], vendor: ['New vendor', '/vendors'], product: ['New item', '/products']
+	};
+	const link = (i: InboxItem) => `${KINDS[i.kind]?.[1] ?? '/sales'}/${i.doc_id}`;
 	async function remove(d: Device) {
 		if (!(await ask({ title: 'Remove phone?', message: `Remove ${d.name || 'this phone'} (${d.username})? It will no longer open the online copy.`, yes: 'Remove', destructive: true }))) return;
 		run(() => api.delete<Status>(`cloud/devices/${d.uid}/`));
@@ -141,7 +146,7 @@
 				{/if}
 				<p class="text-xs text-muted-foreground">
 					The copy is stored in Google Firebase (Mumbai). Phones see only the pages their user's role allows. PDFs, exports and
-					changes other than sales and receipts still need the computer.
+					other changes (edits, cancelling, settings) still need the computer.
 				</p>
 			</div>
 		</Card>
@@ -150,10 +155,10 @@
 			<div class="grid gap-3 p-5">
 				<div class="flex items-center justify-between gap-3">
 					<div>
-						<h2 class="font-semibold">Sales and receipts on phones</h2>
+						<h2 class="font-semibold">Entries on phones</h2>
 						<p class="text-sm text-muted-foreground">
 							{status.phone_entry
-								? 'Allowed. Each phone numbers its bills in its own series (M1-000001, receipts M1-R-000001); they are booked here when this computer is online.'
+								? 'Allowed: sales, receipts, purchases, payments, expenses, journal vouchers, contras and new customers, vendors and items, as the user’s role allows. Sales and receipts keep the phone’s own number (M1-000001, M1-R-000001); everything else waits as M1-Q-… and gets its number here. They are booked when this computer is online.'
 								: 'Off. Phones can only view the books.'}
 						</p>
 					</div>
@@ -166,7 +171,7 @@
 								<div class="min-w-0">
 									<div class="font-medium">
 										{#if i.status === 'booked'}<a class="text-primary hover:underline" href={link(i)}>{i.number}</a>{:else}{i.number}{/if}
-										<span class="text-muted-foreground">· {i.kind === 'sale' ? 'Sale' : 'Receipt'} · {when(i.received_at)}</span>
+										<span class="text-muted-foreground">· {KINDS[i.kind]?.[0] ?? i.kind} · {when(i.received_at)}</span>
 									</div>
 									{#if i.status === 'failed'}<div class="text-xs text-red-700">{i.message}</div>{/if}
 								</div>
@@ -178,7 +183,7 @@
 							</li>
 						{/each}
 					</ul>
-					<p class="text-xs text-muted-foreground">A bill that could not be booked (for example, not enough stock here) was already given to the customer: fix the cause, then press Try again.</p>
+					<p class="text-xs text-muted-foreground">An entry that could not be booked (for example, not enough stock here) is kept: fix the cause, then press Try again. A sale bill may already be with the customer.</p>
 				{/if}
 			</div>
 		</Card>

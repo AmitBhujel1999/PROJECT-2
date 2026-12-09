@@ -430,6 +430,29 @@ internal static class Schema
         ALTER TABLE purchases ADD COLUMN claim_amount INTEGER NOT NULL DEFAULT 0 CHECK (claim_amount >= 0);
         ALTER TABLE purchase_items ADD COLUMN claim_share INTEGER NOT NULL DEFAULT 0 CHECK (claim_share >= 0);
         """,
+
+        // 11: phones away from the shop may also make purchases, payments, expenses, journals, contras and
+        // new customers/vendors/items (any kind), booked in the order the phone made them (created).
+        """
+        CREATE TABLE cloud_inbox_new (
+            number      TEXT PRIMARY KEY,
+            uid         TEXT NOT NULL,
+            user_id     INTEGER,
+            kind        TEXT NOT NULL,
+            body        TEXT NOT NULL,
+            device      TEXT NOT NULL DEFAULT '',
+            status      TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'booked', 'failed')),
+            message     TEXT NOT NULL DEFAULT '',
+            doc_id      INTEGER,
+            received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            booked_at   TEXT,
+            created     TEXT NOT NULL DEFAULT ''
+        );
+        INSERT INTO cloud_inbox_new (number, uid, user_id, kind, body, device, status, message, doc_id, received_at, booked_at)
+            SELECT number, uid, user_id, kind, body, device, status, message, doc_id, received_at, booked_at FROM cloud_inbox;
+        DROP TABLE cloud_inbox;
+        ALTER TABLE cloud_inbox_new RENAME TO cloud_inbox;
+        """,
     ];
 
     private const string Now = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";

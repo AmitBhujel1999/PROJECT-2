@@ -28,6 +28,8 @@ export interface LineOut {
 	discount: bigint;
 	net: bigint;
 	share: bigint;
+	/** This line's part of the bill's claim (purchases). */
+	claimShare: bigint;
 	taxable: bigint;
 	taxRate: bigint; // hundredths of a percent
 	tax: bigint;
@@ -43,6 +45,7 @@ export interface Totals {
 	discountValue: bigint;
 	discount: bigint;
 	totalDiscount: bigint;
+	claim: bigint;
 	taxable: bigint;
 	tax: bigint;
 	total: bigint;
@@ -92,7 +95,8 @@ function discountOn(base: bigint, type: DiscountType, value: bigint, label: stri
 	return amount;
 }
 
-export function calculate(lines: LineIn[], discountType: DiscountType, discountValue: string | number): Totals {
+/** Same rules as the PC (Calculations.CalculateDocument); claim is for purchases only. */
+export function calculate(lines: LineIn[], discountType: DiscountType, discountValue: string | number, claimValue: string | number = '0'): Totals {
 	if (!lines.length) throw fail('At least one item is required.', 'NO_ITEMS');
 	const out: LineOut[] = lines.map((l, i) => {
 		const label = `Line ${i + 1}`;
@@ -108,7 +112,7 @@ export function calculate(lines: LineIn[], discountType: DiscountType, discountV
 		const type = discount > 0n || value > 0n ? l.discountType : null;
 		return {
 			quantity, unitPrice, gross, discountType: type, discountValue: type ? value : 0n, discount,
-			net: gross - discount, share: 0n, taxable: gross - discount, taxRate, tax: 0n, total: 0n
+			net: gross - discount, share: 0n, claimShare: 0n, taxable: gross - discount, taxRate, tax: 0n, total: 0n
 		};
 	});
 	const sum = (f: (l: LineOut) => bigint) => out.reduce((a, l) => a + f(l), 0n);
@@ -129,8 +133,24 @@ export function calculate(lines: LineIn[], discountType: DiscountType, discountV
 		if (remainder !== 0n) out.reduce((max, l) => (l.net > max.net ? l : max), out[0]).share += remainder;
 		if (out.some((l) => l.share > l.net)) throw fail('Invoice discount allocation exceeded a line amount.');
 	}
+	// Claim: allocated like the invoice discount, on what is left after it.
+	const claim = scaled(claimValue, 2);
+	if (claim < 0n) throw fail('Claim cannot be negative.', 'INVALID_CLAIM');
+	if (claim > 0n) {
+		const left = (l: LineOut) => l.net - l.share;
+		const total = sum(left);
+		if (claim > total) throw fail(`Claim (${fmt(claim)}) cannot exceed the bill amount before VAT (${fmt(total)}).`, 'INVALID_CLAIM');
+		let allocated = 0n;
+		for (const l of out) {
+			l.claimShare = total === 0n ? 0n : roundDiv(claim * left(l), total);
+			allocated += l.claimShare;
+		}
+		const remainder = claim - allocated;
+		if (remainder !== 0n) out.reduce((max, l) => (left(l) > left(max) ? l : max), out[0]).claimShare += remainder;
+		if (out.some((l) => l.claimShare > left(l) || l.claimShare < 0n)) throw fail('Claim allocation exceeded a line amount.', 'INVALID_CLAIM');
+	}
 	for (const l of out) {
-		l.taxable = l.net - l.share;
+		l.taxable = l.net - l.share - l.claimShare;
 		l.tax = roundDiv(l.taxable * l.taxRate, 10_000n);
 		l.total = l.taxable + l.tax;
 	}
@@ -144,6 +164,7 @@ export function calculate(lines: LineIn[], discountType: DiscountType, discountV
 		discountValue: has ? value : 0n,
 		discount: invoiceDiscount,
 		totalDiscount: itemDiscounts + invoiceDiscount,
+		claim,
 		taxable: sum((l) => l.taxable),
 		tax: sum((l) => l.tax),
 		total: sum((l) => l.taxable) + sum((l) => l.tax)

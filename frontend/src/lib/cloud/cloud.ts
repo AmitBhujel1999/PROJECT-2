@@ -3,10 +3,14 @@
  * (mero-lekhapal.web.app) instead of the PC, API reads are answered from the copy the PC
  * program uploads: one Firestore document per page, gzip + base64, in one or more parts.
  * Lists hold every row, so searching, filtering, sorting and paging happen here.
- * Sales and receipts can be made on the phone (entry.ts); everything else needs the PC.
+ * Sales, receipts, purchases, payments, expenses, journals, contras and new parties/items can be
+ * made on the phone (entry.ts); they wait in Firebase until the PC books them.
  */
 import { ApiError, type Envelope, type Query } from '$lib/api/client';
-import { calculateSale, createReceipt, createSale, openInvoices, pendingById, pendingList, refreshPending } from './entry';
+import {
+	calculateExpense, calculateTrade, createContra, createExpense, createJournal, createMoney, createParty, createProduct, createTrade,
+	journalAccounts, KIND_PATH, mergePending, openDocuments, pendingById, refreshPending, type Kind
+} from './entry';
 
 export const FIREBASE = {
 	apiKey: 'AIzaSyBab1tS3IgJeMkPzym9NOLzVVuqTw3hLLc',
@@ -123,6 +127,8 @@ export interface Book {
 	prefix: string;
 	nextSale: number;
 	nextReceipt: number;
+	/** Next queue number (M1-Q-000001) for everything else made on the phone. */
+	nextQueue: number;
 	entry: boolean;
 }
 
@@ -146,6 +152,7 @@ export async function loadBook(force = false): Promise<Book | null> {
 		prefix: member.prefix?.stringValue ?? '',
 		nextSale: Number(member.next_sale?.integerValue ?? 1),
 		nextReceipt: Number(member.next_receipt?.integerValue ?? 1),
+		nextQueue: Number(member.next_queue?.integerValue ?? 1),
 		entry: f.entry?.booleanValue !== false
 	};
 	return book;
@@ -190,7 +197,7 @@ export function cachedPage(path: string): Promise<any> {
 // ---------------------------------------------------------------- the API, answered from the copy
 
 const NOT_HERE = 'Not in the online copy. Open this on the computer (or on the same Wi-Fi as the computer).';
-const READ_ONLY = 'Only sales and receipts can be made on the online copy. Do this on the computer, or on the same Wi-Fi as the computer.';
+const READ_ONLY = 'This cannot be done on the online copy. Do it on the computer, or on the same Wi-Fi as the computer.';
 
 export async function cloudRequest<T>(method: string, rawPath: string, query: Query = {}, body: any = {}): Promise<Envelope<T>> {
 	const path = (rawPath.replace(/^\/?(api\/)?/, '').split('?')[0] + '/').replace(/\/+$/, '/');
@@ -204,27 +211,53 @@ export async function cloudRequest<T>(method: string, rawPath: string, query: Qu
 	if (!b) throw new ApiError(401, 'NOT_LINKED', 'This phone is no longer allowed. Link it again from the computer.');
 
 	if (method !== 'GET') {
-		if (path === 'sales/calculate/') return ok(await calculateSale(body));
-		if (path === 'sales/') {
-			const r = await createSale(body);
-			return { success: true, data: r.data as T, message: r.message };
-		}
-		if (path === 'customer-receipts/') {
-			const r = await createReceipt(body);
-			return { success: true, data: r.data as T, message: r.message };
+		const made = (r: { data: any; message: string }): Envelope<T> => ({ success: true, data: r.data as T, message: r.message });
+		if (method === 'POST') {
+			switch (path) {
+				case 'sales/calculate/':
+					return ok(await calculateTrade('sale', body));
+				case 'purchases/calculate/':
+					return ok(await calculateTrade('purchase', body));
+				case 'expenses/calculate/':
+					return ok(calculateExpense(body));
+				case 'sales/':
+					return made(await createTrade('sale', body));
+				case 'purchases/':
+					return made(await createTrade('purchase', body));
+				case 'customer-receipts/':
+					return made(await createMoney('receipt', body));
+				case 'vendor-payments/':
+					return made(await createMoney('payment', body));
+				case 'expenses/':
+					return made(await createExpense(body));
+				case 'journal/vouchers/':
+					return made(await createJournal(body));
+				case 'cash-bank/contras/':
+					return made(await createContra(body));
+				case 'customers/':
+					return made(await createParty('customer', body));
+				case 'vendors/':
+					return made(await createParty('vendor', body));
+				case 'products/':
+					return made(await createProduct(body));
+			}
 		}
 		throw new ApiError(403, 'READ_ONLY', READ_ONLY);
 	}
 
-	// Bills made on this phone that the computer has not booked yet.
-	const pendingId = path.match(/^(sales|customer-receipts)\/(p-[^/]+)\/$/);
-	if (pendingId) {
+	// Entries made on this phone that the computer has not booked yet.
+	const pendingId = path.match(/^(.+\/)(p-[^/]+)\/$/);
+	if (pendingId && (Object.values(KIND_PATH) as string[]).includes(pendingId[1])) {
 		await refreshPending();
 		const p = pendingById(pendingId[2]);
 		if (!p) throw new ApiError(404, 'NOT_FOUND', 'Not found on this phone.');
 		return ok({ ...p.doc, pending_status: p.status, pending_message: p.message, booked_id: p.realId || null });
 	}
-	if (path === 'customer-receipts/open-documents/') return ok((await openInvoices(Number(query.party))) as T);
+	if (path === 'customer-receipts/open-documents/') return ok((await openDocuments('receipt', String(query.party))) as T);
+	if (path === 'vendor-payments/open-documents/') return ok((await openDocuments('payment', String(query.party))) as T);
+	if (path === 'journal/vouchers/accounts/') return ok((await journalAccounts(String(query.search ?? ''))) as T);
+	// Last price of an item needs the bills' lines, which the online copy has only per bill.
+	if (path === 'purchases/last-price/' || path === 'sales/last-price/') return ok(null as T);
 	if (path === 'auth/me/') return ok(b.me);
 	if (path === 'companies/') return ok({ companies: [{ slug: 'main', name: b.name }], current: 'main', setup: false });
 	if (path.endsWith('/pdf/') || query.export) throw new ApiError(404, 'NOT_AVAILABLE', 'PDFs and exports need the computer.');
@@ -232,20 +265,19 @@ export async function cloudRequest<T>(method: string, rawPath: string, query: Qu
 	const data = await cachedPage(path);
 	if (data === null) throw new ApiError(404, 'NOT_AVAILABLE', NOT_HERE);
 	if (data && Array.isArray(data.results) && typeof data.count === 'number') {
-		// Waiting bills from this phone first in the sales / receipts lists (until the copy has them).
-		const kind = path === 'sales/' ? 'sale' : path === 'customer-receipts/' ? 'receipt' : null;
-		if (kind) {
+		// Entries made on this phone first in their list (until the copy has them).
+		if ((Object.values(KIND_PATH) as string[]).includes(path)) {
 			await refreshPending().catch(() => []);
-			const known = new Set(data.results.map((r: any) => r.invoice_number ?? r.number));
-			const extra = pendingList()
-				.filter((p) => p.kind === kind && !known.has(p.number))
-				.map((p) => ({ ...p.row, pending_status: p.status }));
-			return ok(filterList({ ...data, results: [...extra, ...data.results], count: data.count + extra.length }, query) as T);
+			const results = mergePending(path, data.results);
+			return ok(filterList({ ...data, results, count: results.length }, query) as T);
 		}
 		return ok(filterList(data, query) as T);
 	}
 	return ok(data);
 }
+
+/** Which kind of entry a pending id belongs to (for screens). */
+export type { Kind };
 
 // ---------------------------------------------------------------- lists: filter, search, sort, page
 

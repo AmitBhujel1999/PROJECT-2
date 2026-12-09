@@ -48,7 +48,7 @@
 {#if cloudMode}
 	<a href="/link" class="no-print flex items-center justify-center gap-2 bg-amber-100 px-3 py-1.5 text-center text-xs text-amber-900">
 		<CloudCheck class="size-3.5 shrink-0" />
-		<span>Online copy{ago ? ` · updated ${ago}` : ''}{waiting ? ` · ${waiting} bill${waiting === 1 ? '' : 's'} waiting for the computer` : ''}</span>
+		<span>Online copy{ago ? ` · updated ${ago}` : ''}{waiting ? ` · ${waiting} ${waiting === 1 ? 'entry' : 'entries'} waiting for the computer` : ''}</span>
 	</a>
 	{#if tip}
 		<div class="no-print flex items-center gap-2 bg-blue-50 px-3 py-2 text-xs text-blue-900">

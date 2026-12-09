@@ -5,5 +5,5 @@
 
 <svelte:head><title>Purchases · Mero Lekhapal</title></svelte:head>
 {#key page.params.id}
-	<DocumentDetail kind="purchase" id={Number(page.params.id)} />
+	<DocumentDetail kind="purchase" id={page.params.id?.startsWith('p-') ? page.params.id : Number(page.params.id)} />
 {/key}

@@ -100,7 +100,7 @@
 
 	{#if r.pending_status}
 		<p class="mb-4 rounded-md border px-4 py-2 text-sm {r.pending_status === 'failed' ? 'border-red-200 bg-red-50 text-red-800' : r.pending_status === 'booked' ? 'border-green-200 bg-green-50 text-green-800' : 'border-amber-200 bg-amber-50 text-amber-900'}">
-			{#if r.pending_status === 'waiting'}Saved on this phone. It is booked in the books when the computer is next online; the number does not change.
+			{#if r.pending_status === 'waiting'}Saved on this phone. It is booked in the books when the computer is next online{kind === 'receipt' ? '; the number does not change' : ''}.
 			{:else if r.pending_status === 'booked'}Booked on the computer.
 			{:else}Could not be booked on the computer: {r.pending_message} Ask the shop to fix it and press Try again under Phone Anywhere.{/if}
 		</p>

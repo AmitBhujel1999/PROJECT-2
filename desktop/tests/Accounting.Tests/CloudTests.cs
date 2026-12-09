@@ -233,6 +233,68 @@ public sealed class CloudTests : IAsyncLifetime
         Assert.Equal(1, sales);
     }
 
+    private void PhoneSendsAt(string number, string kind, object body, string created)
+    {
+        PhoneSends(number, kind, body);
+        _docs[$"books/{Book}/outbox/{number}"]["created"] = new JsonObject { ["timestampValue"] = created };
+    }
+
+    [Fact]
+    public async Task PhoneMakesPurchasesPaymentsExpensesJournalsContrasAndNewParties()
+    {
+        await LinkPhoneAsync();
+        var date = DateTime.Today.ToString("yyyy-MM-dd");
+        var accounts = (await Get("/api/cash-bank/accounts/")).GetProperty("data").GetProperty("results").EnumerateArray().Select(a => a.GetProperty("id").GetInt64()).ToList();
+        var category = (await Get("/api/expense-categories/")).GetProperty("data").GetProperty("results")[0].GetProperty("id").GetInt64();
+
+        // The purchase was made first on the phone's clock but uses the vendor and item made after it:
+        // it waits for them and gets their real ids. The journal names the new vendor as "party:p-...".
+        PhoneSendsAt("M1-Q-000003", "purchase", new
+        {
+            party = "p-M1-Q-000001", date, vendor_bill_number = "VB-77",
+            items = new[] { new { product = "p-M1-Q-000002", quantity = "5", unit_price = "100" } },
+        }, "2026-01-01T10:00:00Z");
+        PhoneSendsAt("M1-Q-000001", "vendor", new { name = "Phone Vendor", credit_terms = "DAYS_30", credit_days = 30 }, "2026-01-01T10:01:00Z");
+        PhoneSendsAt("M1-Q-000002", "product", new { name = "Phone Item", unit = "PCS", purchase_price = "100", selling_price = "150", tax_rate = "13" }, "2026-01-01T10:02:00Z");
+        PhoneSendsAt("M1-Q-000004", "payment", new { party = "p-M1-Q-000001", date, amount = "200", account = accounts[0], auto_allocate = true }, "2026-01-01T10:03:00Z");
+        PhoneSendsAt("M1-Q-000005", "expense", new { date, category, description = "Tea", amount = "100", tax_rate = "0", payee = "Shop", account = accounts[0] }, "2026-01-01T10:04:00Z");
+        PhoneSendsAt("M1-Q-000006", "journal", new
+        {
+            date, narration = "Discount from vendor",
+            lines = new[] { new { account = "party:p-M1-Q-000001", debit = "15", credit = "0" }, new { account = $"cash:{accounts[0]}", debit = "0", credit = "15" } },
+        }, "2026-01-01T10:05:00Z");
+        if (accounts.Count > 1)
+            PhoneSendsAt("M1-Q-000007", "contra", new { date, from_account = accounts[0], to_account = accounts[1], amount = "50" }, "2026-01-01T10:06:00Z");
+        // Uses a vendor that never reaches the computer: fails, and nothing else is held up by it.
+        PhoneSendsAt("M1-Q-000008", "purchase", new { party = "p-M1-Q-000099", date, items = new[] { new { product = "p-M1-Q-000002", quantity = "1" } } }, "2026-01-01T10:07:00Z");
+        PhoneSendsAt("M1-Q-000009", "nonsense", new { }, "2026-01-01T10:08:00Z");
+        await Sync.TickAsync("main", CancellationToken.None);
+
+        foreach (var n in new[] { "M1-Q-000001", "M1-Q-000002", "M1-Q-000003", "M1-Q-000004", "M1-Q-000005", "M1-Q-000006" })
+            Assert.True(Result(n, "status") == "booked", $"{n}: {Result(n, "message")}");
+        if (accounts.Count > 1)
+            Assert.Equal("booked", Result("M1-Q-000007", "status"));
+        Assert.Equal("failed", Result("M1-Q-000008", "status"));
+        Assert.Equal("failed", Result("M1-Q-000009", "status"));
+
+        var vendor = Result("M1-Q-000001", "id");
+        var purchase = (await Get($"/api/purchases/{Result("M1-Q-000003", "id")}/")).GetProperty("data");
+        Assert.Equal(vendor, purchase.GetProperty("vendor").GetInt64().ToString());
+        Assert.Equal("VB-77", purchase.GetProperty("vendor_bill_number").GetString());
+        Assert.Equal("565.00", purchase.GetProperty("total_amount").GetString());
+        Assert.StartsWith("BILL-", purchase.GetProperty("bill_number").GetString());
+        var item = (await Get($"/api/products/{Result("M1-Q-000002", "id")}/")).GetProperty("data");
+        Assert.Equal("5.000", item.GetProperty("current_stock").GetString());
+        var payment = (await Get($"/api/vendor-payments/{Result("M1-Q-000004", "id")}/")).GetProperty("data");
+        Assert.Equal("200.00", payment.GetProperty("allocated_amount").GetString());
+        var journal = (await Get($"/api/journal/vouchers/{Result("M1-Q-000006", "id")}/")).GetProperty("data");
+        Assert.Equal($"party:{vendor}", journal.GetProperty("lines")[0].GetProperty("account").GetProperty("key").GetString());
+
+        // The queue series moves on past everything received.
+        var me = _docs[$"books/{Book}"]["members"]!["mapValue"]!["fields"]!["phone-1"]!["mapValue"]!["fields"]!;
+        Assert.Equal("10", me["next_queue"]!["integerValue"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task PhoneEntryCanBeSwitchedOff()
     {
