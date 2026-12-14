@@ -130,6 +130,11 @@ export interface Book {
 	/** Next queue number (M1-Q-000001) for everything else made on the phone. */
 	nextQueue: number;
 	entry: boolean;
+	/**
+	 * What happened to this phone's recent entries, by number. Null when the PC program is older and
+	 * only writes books/{book}/results/{number} (one read per entry to check).
+	 */
+	results: Record<string, { status: 'booked' | 'failed'; message: string; id: number }> | null;
 }
 
 let book: Book | null = null;
@@ -153,7 +158,22 @@ export async function loadBook(force = false): Promise<Book | null> {
 		nextSale: Number(member.next_sale?.integerValue ?? 1),
 		nextReceipt: Number(member.next_receipt?.integerValue ?? 1),
 		nextQueue: Number(member.next_queue?.integerValue ?? 1),
-		entry: f.entry?.booleanValue !== false
+		entry: f.entry?.booleanValue !== false,
+		results: member.results?.mapValue
+			? Object.fromEntries(
+					Object.entries(member.results.mapValue.fields ?? {}).map(([number, v]: [string, any]) => {
+						const r = v?.mapValue?.fields ?? {};
+						return [
+							number,
+							{
+								status: r.status?.stringValue === 'booked' ? 'booked' : 'failed',
+								message: r.message?.stringValue ?? '',
+								id: Number(r.id?.integerValue ?? 0)
+							}
+						];
+					})
+				)
+			: null
 	};
 	return book;
 }

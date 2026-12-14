@@ -6,15 +6,16 @@
  * number of its own series and leaves it in Firebase (books/{book}/outbox/{number}). Sales
  * (M1-000001) and receipts (M1-R-000001) keep that number on the PC: it is printed for the customer.
  * Everything else waits under a queue number (M1-Q-000001) and gets its real number when booked.
- * The PC books entries when it is next online, in the order they were made, and writes back
- * books/{book}/results/{number} (booked / failed). Until then the entry is shown here as waiting.
+ * The PC books entries when it is next online, in the order they were made, and lists the outcome
+ * (booked / failed) in the book document (older PC programs: books/{book}/results/{number}).
+ * Until then the entry is shown here as waiting.
  * A new vendor/customer/item made on the phone can be used at once: its id is "p-<number>", which
  * the PC swaps for the real id when it books the entries that use it.
  */
 import { ApiError } from '$lib/api/client';
 import { CREDIT_TERMS, UNITS } from '$lib/utilities/format';
 import { calculate, fmt, roundDiv, scaled, type DiscountType, type Totals } from './calc';
-import { currentBookCache as currentBook, cachedPage, cloudLink, currentToken, firestore, firestoreBase, loadBook } from './cloud';
+import { currentBookCache as currentBook, cachedPage, type Book, cloudLink, currentToken, firestore, firestoreBase, loadBook } from './cloud';
 
 export type Kind = 'sale' | 'receipt' | 'purchase' | 'payment' | 'expense' | 'journal' | 'contra' | 'customer' | 'vendor' | 'product';
 
@@ -62,25 +63,48 @@ export function pendingById(id: string): Pending | undefined {
 }
 
 let lastCheck = 0;
+let lastOldCheck = 0;
 
-/** Ask Firebase what happened to bills still waiting (at most every 20 seconds). */
-export async function refreshPending(force = false): Promise<Pending[]> {
+/**
+ * Ask Firebase what happened to bills still waiting (at most every 20 seconds). The PC lists the
+ * outcomes in the book document, so this is one read however many entries wait. Every read counts
+ * against the free plan's daily limit, shared by all phones and the PC.
+ */
+export async function refreshPending(force = false, fresh?: Book | null): Promise<Pending[]> {
 	const list = pendingList();
 	const link = cloudLink();
 	if (!link || (!force && Date.now() - lastCheck < 20_000)) return list;
+	const open = list.filter((x) => x.status !== 'booked');
+	if (open.length === 0) return dropOld(list, false);
 	lastCheck = Date.now();
 	let changed = false;
-	for (const p of list.filter((x) => x.status !== 'booked')) {
-		const f = await firestore(`books/${link.book}/results/${p.number}`).catch(() => null);
-		if (!f) continue;
-		const status = f.status?.stringValue === 'booked' ? 'booked' : 'failed';
+	const set = (p: Pending, status: 'booked' | 'failed', message: string, id: number) => {
+		if (p.status === status && p.message === message && p.realId === id) return;
 		p.status = status;
-		p.message = f.message?.stringValue ?? '';
-		p.realId = Number(f.id?.integerValue ?? 0);
+		p.message = message;
+		p.realId = id;
 		p.doc.pending_status = status;
 		p.row.pending_status = status;
 		changed = true;
+	};
+	const b = fresh !== undefined ? fresh : await loadBook(true).catch(() => null);
+	if (b?.results) {
+		for (const p of open) {
+			const r = b.results[p.number];
+			if (r) set(p, r.status, r.message, r.id);
+		}
+	} else if (b && Date.now() - lastOldCheck > 300_000) {
+		// Older PC program: one read per entry, so only every five minutes.
+		lastOldCheck = Date.now();
+		for (const p of open) {
+			const f = await firestore(`books/${link.book}/results/${p.number}`).catch(() => null);
+			if (f) set(p, f.status?.stringValue === 'booked' ? 'booked' : 'failed', f.message?.stringValue ?? '', Number(f.id?.integerValue ?? 0));
+		}
 	}
+	return dropOld(list, changed);
+}
+
+function dropOld(list: Pending[], changed: boolean): Pending[] {
 	// Booked bills are in the online copy itself after the next upload; keep them a day for reference.
 	const kept = list.filter((p) => p.status !== 'booked' || Date.now() - new Date(p.created).getTime() < 86_400_000);
 	if (changed || kept.length !== list.length) savePending(kept);

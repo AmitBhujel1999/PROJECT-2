@@ -27,6 +27,22 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
 
     private static readonly TimeSpan MinGap = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan FullRefresh = TimeSpan.FromHours(6);
+
+    /// <summary>
+    /// How often the phones' outbox is checked. Each check is a Firestore read (two with the rules'
+    /// owner lookup), and the free plan allows 50,000 reads a day for all companies and phones together:
+    /// every 15 seconds for three companies used most of it. Right after a phone entry arrives it is
+    /// checked often again for a while, since more usually follow.
+    /// </summary>
+    private static readonly TimeSpan OutboxIdle = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan OutboxBusy = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan BusyFor = TimeSpan.FromMinutes(5);
+
+    /// <summary>Outcomes of phone entries kept in the book document for the phones (newest first, at most this many per phone).</summary>
+    private const int OutcomesPerPhone = 200;
+
+    private readonly ConcurrentDictionary<string, DateTime> _outboxDue = new();
+    private readonly ConcurrentDictionary<string, DateTime> _outboxBusyUntil = new();
     private const int PartChars = 900_000;
 
     /// <param name="Short">Code to type on the phone ("K7P2-M9QX"), published as codes/{short} -> book + code.</param>
@@ -176,8 +192,16 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
 
             var joined = _pairings.Any(p => p.Value.Slug == slug && p.Value.ExpiresUtc > DateTime.UtcNow)
                 && await AcceptPairingsAsync(slug, db, book, session, ct);
-            if (await BookPhoneEntriesAsync(slug, db, book, session, ct))
-                _forced[slug] = true;
+            if (OutboxDue(slug, db, wait || joined))
+            {
+                var (arrived, booked) = await BookPhoneEntriesAsync(slug, db, book, session, ct);
+                var nowUtc = DateTime.UtcNow;
+                if (arrived)
+                    _outboxBusyUntil[slug] = nowUtc + BusyFor;
+                _outboxDue[slug] = nowUtc + (_outboxBusyUntil.GetValueOrDefault(slug) > nowUtc ? OutboxBusy : OutboxIdle);
+                if (booked)
+                    _forced[slug] = true;
+            }
 
             var version = Version(db);
             var lastSync = DateTime.TryParse(state.GetValueOrDefault("last_sync"), null, System.Globalization.DateTimeStyles.RoundtripKind, out var t)
@@ -196,6 +220,20 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
         {
             gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Whether to look at the phones' outbox in this round: never when no phone is linked (and nothing
+    /// is waiting to be booked again), at once when asked ("Try again", a new phone), else on schedule.
+    /// </summary>
+    private bool OutboxDue(string slug, Database db, bool now)
+    {
+        if (now || _forced.ContainsKey(slug))
+            return true;
+        if (db.Read(tx => tx.Scalar<long>(
+                "SELECT (SELECT COUNT(*) FROM cloud_devices) + (SELECT COUNT(*) FROM cloud_inbox WHERE status = 'new')")) == 0)
+            return false;
+        return DateTime.UtcNow >= _outboxDue.GetValueOrDefault(slug);
     }
 
     private static string NewBook(Database db)
@@ -288,10 +326,20 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
     /// <summary>books/{book}: owner, company name, and the phones allowed in (their user, role permissions).</summary>
     private JsonObject BookDoc(Database db, string book, string ownerUid)
     {
-        var (name, devices, numbers) = db.Read(tx => (
+        var (name, devices, numbers, outcomes) = db.Read(tx => (
             BusinessSettings.Get(tx).BusinessName,
             tx.Rows("SELECT * FROM cloud_devices").Select(r => (Uid: r.Str("uid"), Name: r.Str("name"), Me: r.Str("me"), Perms: r.Str("perms"), Prefix: r.Str("prefix"))).ToList(),
-            tx.Query<string>("SELECT number FROM sales WHERE number LIKE 'M%' UNION ALL SELECT number FROM customer_receipts WHERE number LIKE 'M%' UNION ALL SELECT number FROM cloud_inbox").ToList()));
+            tx.Query<string>("SELECT number FROM sales WHERE number LIKE 'M%' UNION ALL SELECT number FROM customer_receipts WHERE number LIKE 'M%' UNION ALL SELECT number FROM cloud_inbox").ToList(),
+            // What happened to each phone's recent entries (booked or failed), newest first.
+            tx.Rows(
+                """
+                SELECT uid, number, status, message, COALESCE(doc_id, 0) AS doc_id FROM (
+                  SELECT *, ROW_NUMBER() OVER (PARTITION BY uid ORDER BY received_at DESC, number DESC) AS n
+                  FROM cloud_inbox WHERE status IN ('booked', 'failed'))
+                WHERE n <= @limit
+                """, new { limit = OutcomesPerPhone })
+                .Select(r => (Uid: r.Str("uid"), Number: r.Str("number"), Status: r.Str("status"), Message: r.Str("message"), Id: r.Long("doc_id")))
+                .ToLookup(r => r.Uid)));
         // The next free number of each phone's series (after everything booked or received).
         // tag "" = sales, "R-" = receipts, "Q-" = everything else waiting under a queue number.
         long Next(string prefix, string tag) => numbers
@@ -308,6 +356,7 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
                 ["next_sale"] = Firebase.Int(d.Prefix.Length > 0 ? Next(d.Prefix, "") : 1),
                 ["next_receipt"] = Firebase.Int(d.Prefix.Length > 0 ? Next(d.Prefix, "R-") : 1),
                 ["next_queue"] = Firebase.Int(d.Prefix.Length > 0 ? Next(d.Prefix, "Q-") : 1),
+                ["results"] = Firebase.Map(Outcomes(outcomes[d.Uid])),
             });
         return firebase.Update($"books/{book}", new JsonObject
         {
@@ -317,6 +366,19 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
             ["entry"] = Firebase.Bool(State(db).GetValueOrDefault("entry") != "0"),
             ["updated"] = Firebase.Time(DateTime.UtcNow),
         });
+    }
+
+    private static JsonObject Outcomes(IEnumerable<(string Uid, string Number, string Status, string Message, long Id)> rows)
+    {
+        var map = new JsonObject();
+        foreach (var r in rows)
+            map[r.Number] = Firebase.Map(new JsonObject
+            {
+                ["status"] = Firebase.Str(r.Status),
+                ["message"] = Firebase.Str(r.Message),
+                ["id"] = Firebase.Int(r.Id),
+            });
+        return map;
     }
 
     // ------------------------------------------------------------------ entries made on phones
@@ -338,9 +400,11 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
     /// each one as the phone's user, in the order the phone made them. An entry may name another one still
     /// waiting ("p-M1-Q-000001", e.g. a purchase from a vendor added on the phone): that one is booked first
     /// and its new id put in. The result goes back to the phone (books/{book}/results/{number}).
-    /// Returns true when anything was booked.
+    /// Outcomes also go into the book document (<see cref="BookDoc"/>), which phones read anyway, so a
+    /// phone learns about all its entries with one read instead of one per entry.
+    /// Returns whether new entries arrived and whether anything was booked.
     /// </summary>
-    private async Task<bool> BookPhoneEntriesAsync(string slug, Database db, string book, FirebaseSession session, CancellationToken ct)
+    private async Task<(bool Arrived, bool Booked)> BookPhoneEntriesAsync(string slug, Database db, string book, FirebaseSession session, CancellationToken ct)
     {
         var docs = await firebase.ListAsync(session.IdToken, $"books/{book}/outbox", ct);
         var results = new List<JsonObject>();
@@ -433,8 +497,12 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
             results.Add(Outcome(book, e.Number, e.Uid, false, message, null));
         }
         if (results.Count > 0)
+        {
+            // books/{book}/results/{number} stays for phones still running older screens.
+            results.Add(BookDoc(db, book, session.Uid));
             await firebase.CommitAsync(session.IdToken, results, ct);
-        return booked > 0;
+        }
+        return (docs.Count > 0, booked > 0);
     }
 
     /// <summary>books/{book}/results/{number}: what happened to an entry, for the phone that made it.</summary>

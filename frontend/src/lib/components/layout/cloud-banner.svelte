@@ -22,16 +22,29 @@
 		} catch {
 			tip = false;
 		}
-		const refresh = () => {
-			loadBook(true).then((b) => (updated = b?.updated ?? '')).catch(() => {});
-			refreshPending(true).then((p) => (pending = p)).catch(() => {});
+		// Each check is a Firestore read, and the free plan's daily reads are shared by every phone and
+		// the PC: check every few minutes, and only while the screen is in front of the user.
+		let last = 0;
+		const refresh = async () => {
+			if (document.hidden || Date.now() - last < 60_000) return;
+			last = Date.now();
+			try {
+				const b = await loadBook(true);
+				updated = b?.updated ?? '';
+				pending = await refreshPending(true, b);
+			} catch {
+				// Offline or over the daily limit: try again at the next check.
+			}
 		};
 		refresh();
 		const tick = setInterval(() => (now = Date.now()), 30_000);
-		const reload = setInterval(refresh, 60_000);
+		const reload = setInterval(refresh, 300_000);
+		const onShow = () => refresh();
+		document.addEventListener('visibilitychange', onShow);
 		return () => {
 			clearInterval(tick);
 			clearInterval(reload);
+			document.removeEventListener('visibilitychange', onShow);
 		};
 	});
 
