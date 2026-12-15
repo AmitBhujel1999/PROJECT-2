@@ -1,8 +1,8 @@
 <script lang="ts">
 	import '../app.css';
 	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
-	import { goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { page, updated } from '$app/state';
 	import { onUnauthorized } from '$lib/api/client';
 	import { cloudMode } from '$lib/cloud/cloud';
 	import { auth } from '$lib/stores/auth.svelte';
@@ -20,6 +20,12 @@
 
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: 1 } }
+	});
+
+	// Online copy: a phone still running older screens loads the new ones at the next screen change
+	// (older screens may cost far more Firestore reads).
+	beforeNavigate(({ willUnload, to }) => {
+		if (cloudMode && updated.current && !willUnload && to?.url) location.href = to.url.href;
 	});
 
 	onUnauthorized(() => {

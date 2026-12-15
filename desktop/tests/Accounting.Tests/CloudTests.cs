@@ -134,6 +134,12 @@ public sealed class CloudTests : IAsyncLifetime
         Assert.Equal(JsonValueKind.Array, Page($"customers~{customer}~ledger").GetProperty("results").ValueKind);
         Assert.Equal("Himal Traders", Page("settings").GetProperty("business_name").GetString());
 
+        // The book lists every uploaded page with a short hash, so phones can keep pages.
+        var hashes = _docs[$"books/{Book}"]["pages"]!["mapValue"]!["fields"]!.AsObject();
+        Assert.Equal(_docs.Keys.Count(k => k.StartsWith($"books/{Book}/views/") && !k.Contains("~~")), hashes.Count);
+        Assert.Matches("^[0-9A-F]{12}$", hashes["sales"]!["stringValue"]!.GetValue<string>());
+        Assert.True(hashes.ContainsKey($"sales~{id}"));
+
         // Nothing changed: the next round uploads nothing (no page commits).
         var views = _docs.Count;
         await Sync.TickAsync("main", CancellationToken.None);
@@ -141,6 +147,7 @@ public sealed class CloudTests : IAsyncLifetime
 
         var status = await Get("/api/cloud/");
         Assert.True(status.GetProperty("data").GetProperty("pages").GetInt32() > 30);
+        Assert.Equal(status.GetProperty("data").GetProperty("pages").GetInt32(), hashes.Count);
         Assert.Equal(JsonValueKind.Null, status.GetProperty("data").GetProperty("last_error").ValueKind);
     }
 

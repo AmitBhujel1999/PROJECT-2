@@ -12,7 +12,7 @@
 	 * Online copy: link this phone (the link from "Use this phone anywhere" on the shop Wi-Fi
 	 * carries ?b=book&c=one-time-code), or show which company it is linked to.
 	 */
-	let stage = $state<'checking' | 'linking' | 'linked' | 'unlinked'>('checking');
+	let stage = $state<'checking' | 'linking' | 'linked' | 'unreachable' | 'unlinked'>('checking');
 	let book = $state<Book | null>(null);
 	let error = $state('');
 	let typed = $state('');
@@ -61,6 +61,11 @@
 			book = cloudLink() ? await loadBook(true) : null;
 		} catch (err) {
 			error = err instanceof ApiError ? err.message : 'Could not reach the online copy.';
+			// Still linked: the online copy just cannot be read right now (no internet, daily limit).
+			if (cloudLink()) {
+				stage = 'unreachable';
+				return;
+			}
 		}
 		stage = book ? 'linked' : 'unlinked';
 	});
@@ -103,6 +108,13 @@
 	<div class="grid gap-2">
 		<Button class="w-full" onclick={open}>Open</Button>
 		<Button variant="outline" class="w-full" onclick={unlink}>Unlink this phone</Button>
+	</div>
+{:else if stage === 'unreachable'}
+	<h2 class="mb-1 text-base font-semibold">This phone is linked</h2>
+	<p class="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert">{error}</p>
+	<p class="mb-4 text-sm text-muted-foreground">Do not link it again: entries already made on this phone are safe and wait for the computer.</p>
+	<div class="grid gap-2">
+		<Button class="w-full" onclick={() => location.reload()}>Try again</Button>
 	</div>
 {:else}
 	<h2 class="mb-1 text-base font-semibold">Link this phone</h2>

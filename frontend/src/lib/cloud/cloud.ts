@@ -104,6 +104,14 @@ function saveLinkKeepingToken(link: CloudLink) {
 
 type Fields = Record<string, any>;
 
+/**
+ * Google's free plan allows a fixed number of reads a day for all phones and the PC together.
+ * When they are used up, nothing can be read until the next day (about 1:45 PM Nepal time).
+ */
+export const LIMIT_MESSAGE =
+	"The online copy reached Google's free daily limit. It works again after about 1:45 PM (Nepal time). Until then use the shop Wi-Fi address.";
+const limitError = () => new ApiError(429, 'CLOUD_LIMIT', LIMIT_MESSAGE);
+
 export const firestore = (path: string) => getDoc(path);
 
 async function getDoc(path: string): Promise<Fields | null> {
@@ -115,6 +123,7 @@ async function getDoc(path: string): Promise<Fields | null> {
 		throw new ApiError(0, 'NETWORK_ERROR', 'No internet connection.');
 	}
 	if (r.status === 404 || r.status === 403) return null;
+	if (r.status === 429) throw limitError();
 	if (!r.ok) throw new ApiError(r.status, 'CLOUD_ERROR', `The online copy answered ${r.status}.`);
 	return (await r.json()).fields ?? {};
 }
@@ -135,9 +144,14 @@ export interface Book {
 	 * only writes books/{book}/results/{number} (one read per entry to check).
 	 */
 	results: Record<string, { status: 'booked' | 'failed'; message: string; id: number }> | null;
+	/** Short hash of every page in the online copy, by page id; null when the PC program is older. */
+	pages: Record<string, string> | null;
 }
 
 let book: Book | null = null;
+let bookAt = 0;
+/** How long the company document (with the page hashes) is trusted before it is read again. */
+const BOOK_FRESH = 60_000;
 
 /** The linked company as last loaded (no network). */
 export const currentBookCache = () => book;
@@ -150,6 +164,8 @@ export async function loadBook(force = false): Promise<Book | null> {
 	const f = await getDoc(`books/${link.book}`);
 	const member = f?.members?.mapValue?.fields?.[link.uid]?.mapValue?.fields;
 	if (!f || !member) return (book = null);
+	bookAt = Date.now();
+	const hashes = f.pages?.mapValue;
 	book = {
 		name: f.name?.stringValue ?? '',
 		updated: f.updated?.timestampValue ?? '',
@@ -173,9 +189,21 @@ export async function loadBook(force = false): Promise<Book | null> {
 						];
 					})
 				)
+			: null,
+		pages: hashes
+			? Object.fromEntries(Object.entries(hashes.fields ?? {}).map(([id, v]: [string, any]) => [id, String(v?.stringValue ?? '')]))
 			: null
 	};
 	return book;
+}
+
+/** The company document, read again when it is more than a minute old. */
+let bookLoading: Promise<Book | null> | null = null;
+async function freshBook(): Promise<Book | null> {
+	if (book && Date.now() - bookAt <= BOOK_FRESH) return book;
+	// Screens open several pages at once: one read of the company document for all of them.
+	if (!bookLoading) bookLoading = loadBook(true).finally(() => (bookLoading = null));
+	return bookLoading;
 }
 
 async function gunzip(base64: string): Promise<string> {
@@ -188,10 +216,68 @@ async function gunzip(base64: string): Promise<string> {
 
 const pages = new Map<string, Promise<any>>();
 
+// ---------------------------------------------------------------- pages kept on the phone
+
+/**
+ * Pages already downloaded stay on the phone (IndexedDB) with the hash they had. The company
+ * document lists the hash of every page, so a page is only downloaded again when it changed:
+ * opening a screen usually costs no read at all.
+ */
+const DB_NAME = 'ml-pages';
+let dbPromise: Promise<IDBDatabase | null> | null = null;
+
+function pageStore(): Promise<IDBDatabase | null> {
+	if (!dbPromise)
+		dbPromise = new Promise((resolve) => {
+			try {
+				const req = indexedDB.open(DB_NAME, 1);
+				req.onupgradeneeded = () => req.result.createObjectStore('pages');
+				req.onsuccess = () => resolve(req.result);
+				req.onerror = () => resolve(null);
+			} catch {
+				resolve(null);
+			}
+		});
+	return dbPromise;
+}
+
+async function keptPage(key: string): Promise<{ hash: string; z: string } | null> {
+	const db = await pageStore();
+	if (!db) return null;
+	return new Promise((resolve) => {
+		try {
+			const req = db.transaction('pages').objectStore('pages').get(key);
+			req.onsuccess = () => resolve(req.result ?? null);
+			req.onerror = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+}
+
+async function keepPage(key: string, hash: string, z: string): Promise<void> {
+	const db = await pageStore();
+	if (!db) return;
+	try {
+		db.transaction('pages', 'readwrite').objectStore('pages').put({ hash, z }, key);
+	} catch {
+		// Phone storage full: the page is simply downloaded again next time.
+	}
+}
+
 /** The data of one page, e.g. "sales/12/"; null when it is not in the online copy. */
 async function page(path: string): Promise<any> {
 	const link = cloudLink()!;
 	const id = path.replace(/^\/+|\/+$/g, '').replaceAll('/', '~');
+	const b = await freshBook();
+	const hash = b?.pages ? b.pages[id] : undefined;
+	// The company lists every page it uploaded: a page not in the list is not in the copy.
+	if (b?.pages && !hash) return null;
+	const key = `${link.book}/${id}`;
+	if (hash) {
+		const kept = await keptPage(key);
+		if (kept && kept.hash === hash) return JSON.parse(await gunzip(kept.z));
+	}
 	const first = await getDoc(`books/${link.book}/views/${id}`);
 	if (!first) return null;
 	const parts = Number(first.parts?.integerValue ?? 1);
@@ -199,6 +285,7 @@ async function page(path: string): Promise<any> {
 		Array.from({ length: parts - 1 }, (_, i) => getDoc(`books/${link.book}/views/${id}~~${i + 2}`))
 	);
 	const text = [first, ...rest].map((d) => d?.z?.stringValue ?? '').join('');
+	if (hash) await keepPage(key, hash, text);
 	return JSON.parse(await gunzip(text));
 }
 
@@ -208,8 +295,8 @@ export function cachedPage(path: string): Promise<any> {
 		p = page(path);
 		pages.set(path, p);
 		p.catch(() => pages.delete(path));
-		// Keep a page for a minute; the PC uploads at most every minute.
-		setTimeout(() => pages.delete(path), 60_000);
+		// Ask again after a minute; that only downloads the page if its hash changed.
+		setTimeout(() => pages.delete(path), BOOK_FRESH);
 	}
 	return p;
 }
@@ -227,7 +314,7 @@ export async function cloudRequest<T>(method: string, rawPath: string, query: Qu
 	if (path === 'auth/logout/') return ok(null);
 
 	if (!cloudLink()) throw new ApiError(401, 'NOT_LINKED', 'This phone is not linked yet.');
-	const b = await loadBook();
+	const b = await freshBook();
 	if (!b) throw new ApiError(401, 'NOT_LINKED', 'This phone is no longer allowed. Link it again from the computer.');
 
 	if (method !== 'GET') {
@@ -380,6 +467,7 @@ export async function pairWithCode(typed: string, device: string): Promise<void>
 	for (let i = 0; i < 8; i++) {
 		r = await fetch(`${DOCS}/codes/${short.slice(0, 4)}-${short.slice(4)}`, { headers: { Authorization: `Bearer ${me.id}` } }).catch(() => null);
 		if (!r) throw new ApiError(0, 'NETWORK_ERROR', 'No internet connection.');
+		if (r.status === 429) throw limitError();
 		if (r.ok) break;
 		await new Promise((res) => setTimeout(res, 2500));
 	}
@@ -396,13 +484,26 @@ export async function pair(bookId: string, code: string, device: string, account
 		headers: { Authorization: `Bearer ${me.id}`, 'Content-Type': 'application/json' },
 		body: JSON.stringify({ fields: { uid: { stringValue: me.uid }, device: { stringValue: device } } })
 	});
+	if (r.status === 429) throw limitError();
 	if (!r.ok) throw new ApiError(r.status, 'PAIR_FAILED', 'This link is not valid any more. Make a new one on the computer.');
+	// The link this phone had before stays until the new one works.
+	const before = cloudLink();
 	saveLink({ book: bookId, uid: me.uid, refresh: me.refresh });
 	token = { id: me.id, expires: Date.now() + 50 * 60_000 };
+	let limited = false;
 	for (let i = 0; i < 60; i++) {
-		await new Promise((res) => setTimeout(res, 3000));
-		if (await loadBook(true).catch(() => null)) return;
+		await new Promise((res) => setTimeout(res, i < 10 ? 3000 : 6000));
+		try {
+			if (await loadBook(true)) return;
+		} catch (e) {
+			// Over the daily limit: the computer cannot see the request either, so stop asking.
+			if (e instanceof ApiError && e.code === 'CLOUD_LIMIT') {
+				limited = true;
+				break;
+			}
+		}
 	}
-	saveLink(null);
+	saveLink(before);
+	if (limited) throw limitError();
 	throw new ApiError(408, 'PAIR_TIMEOUT', 'The computer did not answer. Keep Mero Lekhapal open on the computer and try again.');
 }

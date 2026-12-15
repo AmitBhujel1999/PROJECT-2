@@ -13,6 +13,9 @@ const config = {
 		runes: ({ filename }) => (filename.split(/[/\\]/).includes('node_modules') ? undefined : true)
 	},
 	kit: {
+		// Phones keep the online copy open for days: look for a newer version every 5 minutes (a
+		// small file from the website, no Firestore read) and load it at the next screen change.
+		version: { pollInterval: 300_000 },
 		adapter: isStatic ? staticAdapter({ pages: 'build-static', assets: 'build-static', fallback: '200.html' }) : nodeAdapter({ out: 'build' }),
 		csp: {
 			mode: 'auto',

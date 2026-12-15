@@ -32,9 +32,10 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
     /// How often the phones' outbox is checked. Each check is a Firestore read (two with the rules'
     /// owner lookup), and the free plan allows 50,000 reads a day for all companies and phones together:
     /// every 15 seconds for three companies used most of it. Right after a phone entry arrives it is
-    /// checked often again for a while, since more usually follow.
+    /// checked often again for a while, since more usually follow. Idle: every 3 minutes (about 3,000
+    /// reads a day for three companies left open all day).
     /// </summary>
-    private static readonly TimeSpan OutboxIdle = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan OutboxIdle = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan OutboxBusy = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan BusyFor = TimeSpan.FromMinutes(5);
 
@@ -323,9 +324,16 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
         return joined;
     }
 
-    /// <summary>books/{book}: owner, company name, and the phones allowed in (their user, role permissions).</summary>
+    /// <summary>
+    /// books/{book}: owner, company name, the phones allowed in (their user, role permissions), and a
+    /// short hash of every uploaded page: phones keep pages and only download one again when its hash
+    /// changed, so most screens cost no Firestore read.
+    /// </summary>
     private JsonObject BookDoc(Database db, string book, string ownerUid)
     {
+        var pages = new JsonObject();
+        foreach (var r in db.Read(tx => tx.Rows("SELECT id, hash FROM cloud_views ORDER BY id").ToList()))
+            pages[r.Str("id")] = Firebase.Str(PageHash(r.Str("hash")));
         var (name, devices, numbers, outcomes) = db.Read(tx => (
             BusinessSettings.Get(tx).BusinessName,
             tx.Rows("SELECT * FROM cloud_devices").Select(r => (Uid: r.Str("uid"), Name: r.Str("name"), Me: r.Str("me"), Perms: r.Str("perms"), Prefix: r.Str("prefix"))).ToList(),
@@ -364,9 +372,13 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
             ["name"] = Firebase.Str(name),
             ["members"] = Firebase.Map(members),
             ["entry"] = Firebase.Bool(State(db).GetValueOrDefault("entry") != "0"),
+            ["pages"] = Firebase.Map(pages),
             ["updated"] = Firebase.Time(DateTime.UtcNow),
         });
     }
+
+    /// <summary>The short page hash phones compare (12 hex digits of the page's SHA-256).</summary>
+    public static string PageHash(string hash) => hash.Length > 12 ? hash[..12] : hash;
 
     private static JsonObject Outcomes(IEnumerable<(string Uid, string Number, string Status, string Message, long Id)> rows)
     {
@@ -766,6 +778,8 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
             batchViews.Add((id, "", -1));
         }
         await Flush();
+        // Again at the end, now with the hashes of the pages just uploaded.
+        await firebase.CommitAsync(session.IdToken, [BookDoc(db, book, session.Uid)], ct);
         SetState(db, "pages", seen.Count.ToString());
     }
 
