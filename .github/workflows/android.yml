@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'android-app/**'
+      - 'frontend/src/**'
+      - 'frontend/static/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -21,6 +23,18 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+
+      # The tablet copy: the screens are built into the app (assets/web), so it opens with no internet.
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Build the screens into the app
+        working-directory: frontend
+        run: |
+          bun install --frozen-lockfile
+          ADAPTER=static bun run build
+          rm -rf ../android-app/app/src/main/assets/web
+          mkdir -p ../android-app/app/src/main/assets
+          cp -r build-static ../android-app/app/src/main/assets/web
 
       - name: Accept Android licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
@@ -53,4 +67,7 @@ jobs:
             3. Enter that address in the phone app. The phone must be on the same Wi-Fi
                (or connected through Tailscale). If it cannot connect, set the computer's
                Wi-Fi network to Private in Windows settings.
+            4. No internet at the shop or away? Tap **Use offline on this tablet** and link it once
+               with the computer (same Wi-Fi or Tailscale) using your username and password. Entries
+               are kept on the tablet and sent to the computer at the next sync.
           files: MeroLekhapal.apk

@@ -20,7 +20,7 @@ namespace Accounting.Server.Cloud;
 /// Firestore layout: books/{book} (owner, members) and books/{book}/views/{page} (gzip+base64 JSON in
 /// one or more parts), books/{book}/pairing/{code} (a phone asking to join).
 /// </summary>
-public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func<string> serverUrl) : BackgroundService
+public sealed partial class CloudSync(CompanyRegistry companies, Firebase firebase, Func<string> serverUrl) : BackgroundService
 {
     /// <summary>Lets the sync read this server's pages as the company's administrator (loopback only).</summary>
     public static readonly string InternalKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -232,7 +232,7 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
         if (now || _forced.ContainsKey(slug))
             return true;
         if (db.Read(tx => tx.Scalar<long>(
-                "SELECT (SELECT COUNT(*) FROM cloud_devices) + (SELECT COUNT(*) FROM cloud_inbox WHERE status = 'new')")) == 0)
+                $"SELECT (SELECT COUNT(*) FROM cloud_devices WHERE {FirebaseDevice}) + (SELECT COUNT(*) FROM cloud_inbox WHERE status = 'new' AND {FirebaseDevice})")) == 0)
             return false;
         return DateTime.UtcNow >= _outboxDue.GetValueOrDefault(slug);
     }
@@ -305,9 +305,7 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
             db.Write(tx =>
             {
                 // Each phone gets its own invoice series: M1-000001, M2-000001, ...
-                var prefix = tx.Scalar<string?>("SELECT prefix FROM cloud_devices WHERE uid = @uid", new { uid }) is { Length: > 0 } p ? p
-                    : "M" + (tx.Query<string>("SELECT number FROM cloud_inbox UNION SELECT prefix || '-' FROM cloud_devices WHERE prefix <> ''")
-                        .Select(n => int.TryParse(n[1..n.IndexOf('-')], out var k) ? k : 0).DefaultIfEmpty(0).Max() + 1);
+                var prefix = tx.Scalar<string?>("SELECT prefix FROM cloud_devices WHERE uid = @uid", new { uid }) is { Length: > 0 } p ? p : NextPrefix(tx);
                 return tx.Execute(
                     """
                     INSERT INTO cloud_devices (uid, user_id, name, me, perms, prefix) VALUES (@uid, @userId, @name, @me, @perms, @prefix)
@@ -324,19 +322,23 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
         return joined;
     }
 
-    /// <summary>
-    /// books/{book}: owner, company name, the phones allowed in (their user, role permissions), and a
-    /// short hash of every uploaded page: phones keep pages and only download one again when its hash
-    /// changed, so most screens cost no Firestore read.
-    /// </summary>
-    private JsonObject BookDoc(Database db, string book, string ownerUid)
+    /// <summary>A new phone's own series: M1, M2, ... (never one used before, also by removed phones).</summary>
+    private static string NextPrefix(Tx tx) =>
+        "M" + (tx.Query<string>("SELECT number FROM cloud_inbox UNION SELECT prefix || '-' FROM cloud_devices WHERE prefix <> ''")
+            .Select(n => int.TryParse(n[1..n.IndexOf('-')], out var k) ? k : 0).DefaultIfEmpty(0).Max() + 1);
+
+    /// <summary>Phones of the online copy (Firebase accounts); tablets that sync over the shop Wi-Fi have "lan-" ids.</summary>
+    private const string FirebaseDevice = "uid NOT LIKE 'lan-%'";
+
+    /// <summary>A phone allowed in, with the next free numbers of its series and what happened to its recent entries.</summary>
+    private sealed record Member(string Uid, string Name, string Me, string[] Perms, string Prefix, long NextSale, long NextReceipt, long NextQueue,
+        List<(string Number, string Status, string Message, long Id)> Outcomes);
+
+    private static (string Name, List<Member> Members) Members(Database db, string where)
     {
-        var pages = new JsonObject();
-        foreach (var r in db.Read(tx => tx.Rows("SELECT id, hash FROM cloud_views ORDER BY id").ToList()))
-            pages[r.Str("id")] = Firebase.Str(PageHash(r.Str("hash")));
         var (name, devices, numbers, outcomes) = db.Read(tx => (
             BusinessSettings.Get(tx).BusinessName,
-            tx.Rows("SELECT * FROM cloud_devices").Select(r => (Uid: r.Str("uid"), Name: r.Str("name"), Me: r.Str("me"), Perms: r.Str("perms"), Prefix: r.Str("prefix"))).ToList(),
+            tx.Rows($"SELECT * FROM cloud_devices WHERE {where}").Select(r => (Uid: r.Str("uid"), Name: r.Str("name"), Me: r.Str("me"), Perms: r.Str("perms"), Prefix: r.Str("prefix"))).ToList(),
             tx.Query<string>("SELECT number FROM sales WHERE number LIKE 'M%' UNION ALL SELECT number FROM customer_receipts WHERE number LIKE 'M%' UNION ALL SELECT number FROM cloud_inbox").ToList(),
             // What happened to each phone's recent entries (booked or failed), newest first.
             tx.Rows(
@@ -350,21 +352,37 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
                 .ToLookup(r => r.Uid)));
         // The next free number of each phone's series (after everything booked or received).
         // tag "" = sales, "R-" = receipts, "Q-" = everything else waiting under a queue number.
-        long Next(string prefix, string tag) => numbers
+        long Next(string prefix, string tag) => prefix.Length == 0 ? 1 : numbers
             .Where(n => n.StartsWith(prefix + "-" + tag) && n.Length == prefix.Length + 7 + tag.Length)
             .Select(n => long.TryParse(n[^6..], out var k) ? k : 0).DefaultIfEmpty(0).Max() + 1;
+        return (name, devices.Select(d => new Member(d.Uid, d.Name, d.Me, d.Perms.Split(',', StringSplitOptions.RemoveEmptyEntries), d.Prefix,
+            Next(d.Prefix, ""), Next(d.Prefix, "R-"), Next(d.Prefix, "Q-"),
+            outcomes[d.Uid].Select(o => (o.Number, o.Status, o.Message, o.Id)).ToList())).ToList());
+    }
+
+    /// <summary>
+    /// books/{book}: owner, company name, the phones allowed in (their user, role permissions), and a
+    /// short hash of every uploaded page: phones keep pages and only download one again when its hash
+    /// changed, so most screens cost no Firestore read.
+    /// </summary>
+    private JsonObject BookDoc(Database db, string book, string ownerUid)
+    {
+        var pages = new JsonObject();
+        foreach (var r in db.Read(tx => tx.Rows("SELECT id, hash FROM cloud_views ORDER BY id").ToList()))
+            pages[r.Str("id")] = Firebase.Str(PageHash(r.Str("hash")));
+        var (name, list) = Members(db, FirebaseDevice);
         var members = new JsonObject();
-        foreach (var d in devices)
+        foreach (var d in list)
             members[d.Uid] = Firebase.Map(new JsonObject
             {
                 ["device"] = Firebase.Str(d.Name),
                 ["me"] = Firebase.Str(d.Me),
-                ["perms"] = Firebase.Array(d.Perms.Split(',', StringSplitOptions.RemoveEmptyEntries)),
+                ["perms"] = Firebase.Array(d.Perms),
                 ["prefix"] = Firebase.Str(d.Prefix),
-                ["next_sale"] = Firebase.Int(d.Prefix.Length > 0 ? Next(d.Prefix, "") : 1),
-                ["next_receipt"] = Firebase.Int(d.Prefix.Length > 0 ? Next(d.Prefix, "R-") : 1),
-                ["next_queue"] = Firebase.Int(d.Prefix.Length > 0 ? Next(d.Prefix, "Q-") : 1),
-                ["results"] = Firebase.Map(Outcomes(outcomes[d.Uid])),
+                ["next_sale"] = Firebase.Int(d.NextSale),
+                ["next_receipt"] = Firebase.Int(d.NextReceipt),
+                ["next_queue"] = Firebase.Int(d.NextQueue),
+                ["results"] = Firebase.Map(Outcomes(d.Outcomes)),
             });
         return firebase.Update($"books/{book}", new JsonObject
         {
@@ -380,7 +398,7 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
     /// <summary>The short page hash phones compare (12 hex digits of the page's SHA-256).</summary>
     public static string PageHash(string hash) => hash.Length > 12 ? hash[..12] : hash;
 
-    private static JsonObject Outcomes(IEnumerable<(string Uid, string Number, string Status, string Message, long Id)> rows)
+    private static JsonObject Outcomes(IEnumerable<(string Number, string Status, string Message, long Id)> rows)
     {
         var map = new JsonObject();
         foreach (var r in rows)
@@ -456,9 +474,27 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
             results.AddRange(refused.Select(r => Outcome(book, r.Number, r.Uid, false, r.Message, null)));
         }
 
-        var waiting = db.Read(tx => tx.Rows("SELECT * FROM cloud_inbox WHERE status = 'new' ORDER BY created, received_at, number")
+        var outcomes = await BookWaitingAsync(slug, db, FirebaseDevice, ct);
+        results.AddRange(outcomes.Select(o => Outcome(book, o.Number, o.Uid, o.Ok, o.Message, o.Id)));
+        var booked = outcomes.Count(o => o.Ok);
+        if (results.Count > 0)
+        {
+            // books/{book}/results/{number} stays for phones still running older screens.
+            results.Add(BookDoc(db, book, session.Uid));
+            await firebase.CommitAsync(session.IdToken, results, ct);
+        }
+        return (docs.Count > 0, booked > 0);
+    }
+
+    /// <summary>
+    /// Book the entries waiting in the inbox (those matching <paramref name="where"/>), oldest first, each as
+    /// its phone's user. Returns what happened to each.
+    /// </summary>
+    private async Task<List<(string Number, string Uid, bool Ok, string Message, long? Id)>> BookWaitingAsync(string slug, Database db, string where, CancellationToken ct)
+    {
+        var results = new List<(string Number, string Uid, bool Ok, string Message, long? Id)>();
+        var waiting = db.Read(tx => tx.Rows($"SELECT * FROM cloud_inbox WHERE status = 'new' AND {where} ORDER BY created, received_at, number")
             .Select(r => (Number: r.Str("number"), Uid: r.Str("uid"), UserId: r.Long("user_id"), Kind: r.Str("kind"), Body: r.Str("body"))).ToList());
-        var booked = 0;
         // Oldest first; an entry that needs a newer one (e.g. its new vendor) waits for it and is then booked next.
         for (var progress = true; progress && waiting.Count > 0;)
         {
@@ -493,10 +529,9 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
                 db.Write(tx => tx.Execute(
                     "UPDATE cloud_inbox SET status = @status, message = @message, doc_id = @id, booked_at = CASE WHEN @ok THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END WHERE number = @number",
                     new { status = ok ? "booked" : "failed", message = ok ? "" : message, id, ok, number = e.Number }));
-                results.Add(Outcome(book, e.Number, e.Uid, ok, message, id));
+                results.Add((e.Number, e.Uid, ok, message, id));
                 waiting.Remove(e);
                 progress = true;
-                booked++;
                 // Start again from the oldest: an entry that was waiting for this one goes before newer ones.
                 break;
             }
@@ -506,15 +541,9 @@ public sealed class CloudSync(CompanyRegistry companies, Firebase firebase, Func
         {
             const string message = "It uses an entry from the phone that has not reached the computer.";
             db.Write(tx => tx.Execute("UPDATE cloud_inbox SET status = 'failed', message = @message WHERE number = @number", new { message, number = e.Number }));
-            results.Add(Outcome(book, e.Number, e.Uid, false, message, null));
+            results.Add((e.Number, e.Uid, false, message, null));
         }
-        if (results.Count > 0)
-        {
-            // books/{book}/results/{number} stays for phones still running older screens.
-            results.Add(BookDoc(db, book, session.Uid));
-            await firebase.CommitAsync(session.IdToken, results, ct);
-        }
-        return (docs.Count > 0, booked > 0);
+        return results;
     }
 
     /// <summary>books/{book}/results/{number}: what happened to an entry, for the phone that made it.</summary>

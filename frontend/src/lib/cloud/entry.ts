@@ -15,7 +15,8 @@
 import { ApiError } from '$lib/api/client';
 import { CREDIT_TERMS, UNITS } from '$lib/utilities/format';
 import { calculate, fmt, roundDiv, scaled, type DiscountType, type Totals } from './calc';
-import { currentBookCache as currentBook, cachedPage, type Book, cloudLink, currentToken, firestore, firestoreBase, loadBook } from './cloud';
+import { currentBookCache as currentBook, cachedPage, type Book, cloudLink, currentToken, firestore, firestoreBase, loadBook, offlineMode } from './cloud';
+import { addToOutbox, outbox } from './lan';
 
 export type Kind = 'sale' | 'receipt' | 'purchase' | 'payment' | 'expense' | 'journal' | 'contra' | 'customer' | 'vendor' | 'product';
 
@@ -122,6 +123,15 @@ async function nextNumber(kind: Kind, body: any): Promise<string> {
 	const tag = kind === 'sale' ? '' : kind === 'receipt' ? 'R-' : 'Q-';
 	const counter = `ml-next-${link.book}-${kind === 'sale' || kind === 'receipt' ? kind : 'queue'}`;
 	let n = Math.max(Number(localStorage.getItem(counter) ?? 0), kind === 'sale' ? b.nextSale : kind === 'receipt' ? b.nextReceipt : b.nextQueue);
+	if (offlineMode) {
+		// Tablet copy: the entry waits on the tablet until the next sync with the computer.
+		const used = new Set([...outbox().map((e) => e.number), ...pendingList().map((p) => p.number)]);
+		let number = `${b.prefix}-${tag}${String(n).padStart(6, '0')}`;
+		while (used.has(number)) number = `${b.prefix}-${tag}${String(++n).padStart(6, '0')}`;
+		addToOutbox({ number, kind, body: JSON.stringify(body), created: new Date().toISOString() });
+		localStorage.setItem(counter, String(n + 1));
+		return number;
+	}
 	for (let tries = 0; tries < 50; tries++, n++) {
 		const number = `${b.prefix}-${tag}${String(n).padStart(6, '0')}`;
 		const r = await fetch(`${firestoreBase()}/books/${link.book}/outbox?documentId=${number}`, {
@@ -191,7 +201,9 @@ function keep(kind: Kind, number: string, doc: any, row: any, message: string) {
 	return { data: doc, message };
 }
 
-const WAIT = 'It is booked when the computer is next online.';
+const WAIT = offlineMode
+	? 'It is sent to the computer at the next sync (shop Wi-Fi).'
+	: 'It is booked when the computer is next online.';
 
 // ---------------------------------------------------------------- sales and purchases
 

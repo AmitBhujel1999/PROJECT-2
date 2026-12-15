@@ -24,11 +24,21 @@ export interface CloudLink {
 	book: string;
 	uid: string;
 	refresh: string;
+	/** Tablet copy: the computer's address and this tablet's secret token. */
+	server?: string;
+	token?: string;
 }
 
-/** True when these screens run from the Firebase site (not from the PC program). */
+/**
+ * Tablet copy: the screens built into the Android app (no internet needed). The copy and the entries made
+ * on the tablet are kept on the tablet and exchanged with the computer directly (lan.ts), not via Firebase.
+ */
+export const offlineMode = typeof location !== 'undefined' && location.hostname === 'appassets.androidplatform.net';
+
+/** True when these screens run from the Firebase site or the tablet copy (not from the PC program). */
 export const cloudMode =
-	typeof location !== 'undefined' && (location.hostname.endsWith('.web.app') || location.hostname.endsWith('.firebaseapp.com'));
+	typeof location !== 'undefined' &&
+	(location.hostname.endsWith('.web.app') || location.hostname.endsWith('.firebaseapp.com') || offlineMode);
 
 export function cloudLink(): CloudLink | null {
 	try {
@@ -161,6 +171,10 @@ export async function loadBook(force = false): Promise<Book | null> {
 	if (book && !force) return book;
 	const link = cloudLink();
 	if (!link) return null;
+	if (offlineMode) {
+		bookAt = Date.now();
+		return (book = tabletBook(link.book));
+	}
 	const f = await getDoc(`books/${link.book}`);
 	const member = f?.members?.mapValue?.fields?.[link.uid]?.mapValue?.fields;
 	if (!f || !member) return (book = null);
@@ -195,6 +209,36 @@ export async function loadBook(force = false): Promise<Book | null> {
 			: null
 	};
 	return book;
+}
+
+/** Tablet copy: the company document as the computer gave it at the last sync (kept on the tablet). */
+export const TABLET_BOOK = (id: string) => `ml-lan-book-${id}`;
+
+function tabletBook(id: string): Book | null {
+	try {
+		const j = JSON.parse(localStorage.getItem(TABLET_BOOK(id)) ?? 'null');
+		if (!j) return null;
+		return {
+			name: j.name ?? '',
+			updated: j.updated ?? '',
+			me: JSON.parse(j.me ?? 'null'),
+			prefix: j.prefix ?? '',
+			nextSale: Number(j.next_sale ?? 1),
+			nextReceipt: Number(j.next_receipt ?? 1),
+			nextQueue: Number(j.next_queue ?? 1),
+			entry: j.entry !== false,
+			results: j.results ?? {},
+			pages: j.pages ?? {}
+		};
+	} catch {
+		return null;
+	}
+}
+
+/** Forget pages and the company document held in memory (after a tablet sync brought new ones). */
+export function forgetLoaded() {
+	book = null;
+	pages.clear();
 }
 
 /** The company document, read again when it is more than a minute old. */
@@ -241,7 +285,7 @@ function pageStore(): Promise<IDBDatabase | null> {
 	return dbPromise;
 }
 
-async function keptPage(key: string): Promise<{ hash: string; z: string } | null> {
+export async function keptPage(key: string): Promise<{ hash: string; z?: string; j?: string } | null> {
 	const db = await pageStore();
 	if (!db) return null;
 	return new Promise((resolve) => {
@@ -255,11 +299,12 @@ async function keptPage(key: string): Promise<{ hash: string; z: string } | null
 	});
 }
 
-async function keepPage(key: string, hash: string, z: string): Promise<void> {
+/** Keep a page: z = gzip+base64 as in Firebase (online copy), j = JSON text (tablet copy). */
+export async function keepPage(key: string, hash: string, data: { z?: string; j?: string }): Promise<void> {
 	const db = await pageStore();
 	if (!db) return;
 	try {
-		db.transaction('pages', 'readwrite').objectStore('pages').put({ hash, z }, key);
+		db.transaction('pages', 'readwrite').objectStore('pages').put({ hash, ...data }, key);
 	} catch {
 		// Phone storage full: the page is simply downloaded again next time.
 	}
@@ -274,9 +319,14 @@ async function page(path: string): Promise<any> {
 	// The company lists every page it uploaded: a page not in the list is not in the copy.
 	if (b?.pages && !hash) return null;
 	const key = `${link.book}/${id}`;
+	if (offlineMode) {
+		// Everything is on the tablet: the sync downloads every page whose hash changed.
+		const kept = hash ? await keptPage(key) : null;
+		return kept?.j ? JSON.parse(kept.j) : null;
+	}
 	if (hash) {
 		const kept = await keptPage(key);
-		if (kept && kept.hash === hash) return JSON.parse(await gunzip(kept.z));
+		if (kept?.z && kept.hash === hash) return JSON.parse(await gunzip(kept.z));
 	}
 	const first = await getDoc(`books/${link.book}/views/${id}`);
 	if (!first) return null;
@@ -285,7 +335,7 @@ async function page(path: string): Promise<any> {
 		Array.from({ length: parts - 1 }, (_, i) => getDoc(`books/${link.book}/views/${id}~~${i + 2}`))
 	);
 	const text = [first, ...rest].map((d) => d?.z?.stringValue ?? '').join('');
-	if (hash) await keepPage(key, hash, text);
+	if (hash) await keepPage(key, hash, { z: text });
 	return JSON.parse(await gunzip(text));
 }
 
@@ -303,7 +353,9 @@ export function cachedPage(path: string): Promise<any> {
 
 // ---------------------------------------------------------------- the API, answered from the copy
 
-const NOT_HERE = 'Not in the online copy. Open this on the computer (or on the same Wi-Fi as the computer).';
+const NOT_HERE = offlineMode
+	? 'Not on this tablet yet. Sync with the computer (shop Wi-Fi) to get it.'
+	: 'Not in the online copy. Open this on the computer (or on the same Wi-Fi as the computer).';
 const READ_ONLY = 'This cannot be done on the online copy. Do it on the computer, or on the same Wi-Fi as the computer.';
 
 export async function cloudRequest<T>(method: string, rawPath: string, query: Query = {}, body: any = {}): Promise<Envelope<T>> {

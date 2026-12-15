@@ -27,6 +27,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -42,9 +43,14 @@ import android.window.OnBackInvokedDispatcher;
 /**
  * Thin Android wrapper around the accounting web app.
  *
- * All data stays on the server (the PC running start-windows.ps1, or a cloud
- * server); this app only remembers the server address and shows the site in a
- * WebView, so every phone and computer sees the same books.
+ * Three ways to open the books:
+ *  - the computer on the shop Wi-Fi (its address): live, all data stays on the computer;
+ *  - the online copy (Firebase website), away from the shop;
+ *  - the tablet copy: the screens are built into this app (assets/web) and served from
+ *    https://appassets.androidplatform.net, so they open with no internet at all. The copy of the
+ *    books and the entries made on the tablet are kept in the app; whenever the computer can be
+ *    reached, the screens sync with it through {@link Bridge#post} (calls made here in Java, so the
+ *    browser's network rules for web pages do not get in the way).
  */
 public class MainActivity extends Activity {
 
@@ -53,6 +59,10 @@ public class MainActivity extends Activity {
     private static final String DEFAULT_SERVER = "http://192.168.1.84:4173";
     /** Online copy of the books (Firebase), for phones away from the shop Wi-Fi. */
     private static final String CLOUD = "https://mero-lekhapal.web.app";
+    /** Tablet copy: the screens built into the app (assets/web). */
+    private static final String APP = "https://appassets.androidplatform.net";
+    private static final String APP_HOST = "appassets.androidplatform.net";
+    private static final String KEY_MODE = "mode";
     private static final int NAVY = Color.rgb(0x17, 0x1c, 0x2b);
     private static final int BLUE = Color.rgb(0x26, 0x59, 0xa6);
 
@@ -62,6 +72,8 @@ public class MainActivity extends Activity {
     private String pendingDownload;
     /** Showing the online copy instead of the computer. */
     private boolean online;
+    /** Showing the tablet copy (works without internet). */
+    private boolean tablet;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -85,7 +97,9 @@ public class MainActivity extends Activity {
 
         server = prefs().getString(KEY_SERVER, null);
         if (server != null && !validServer(server)) server = null;
-        if (server == null) showSetup(null);
+        tablet = "tablet".equals(prefs().getString(KEY_MODE, ""));
+        if (tablet) showWeb(state);
+        else if (server == null) showSetup(null);
         else showWeb(state);
     }
 
@@ -113,7 +127,10 @@ public class MainActivity extends Activity {
         web.setDownloadListener((url, ua, disposition, mime, length) ->
                 download(url, URLUtil.guessFileName(url, disposition, mime)));
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        if (state == null || web.restoreState(state) == null) web.loadUrl(online ? CLOUD + "/link" : server + "/dashboard");
+        if (state == null || web.restoreState(state) == null)
+            web.loadUrl(tablet ? APP + "/dashboard" : online ? CLOUD + "/link" : server + "/dashboard");
+        // The tablet copy is inside the app: nothing to wait for.
+        if (tablet) return;
         // If the server never answers (wrong address, PC switched off), go back
         // to the address screen instead of leaving a blank page.
         WebView loading = web;
@@ -146,10 +163,50 @@ public class MainActivity extends Activity {
     }
 
     private class Client extends WebViewClient {
+        /** The tablet copy's files, from assets/web; any other path is the app page (it routes itself). */
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri url = request.getUrl();
+            if (!APP_HOST.equals(url.getHost())) return null;
+            String path = url.getPath() == null || url.getPath().equals("/") ? "/200.html" : url.getPath();
+            java.io.InputStream in;
+            try {
+                in = getAssets().open("web" + path);
+            } catch (java.io.IOException e) {
+                path = "/200.html";
+                try {
+                    in = getAssets().open("web/200.html");
+                } catch (java.io.IOException e2) {
+                    return new WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, null);
+                }
+            }
+            WebResourceResponse r = new WebResourceResponse(mime(path), mime(path).startsWith("text/") ? "utf-8" : null, in);
+            java.util.Map<String, String> headers = new java.util.HashMap<>();
+            headers.put("Cache-Control", path.startsWith("/_app/immutable/") ? "max-age=31536000" : "no-cache");
+            r.setResponseHeaders(headers);
+            return r;
+        }
+
+        private String mime(String path) {
+            String p = path.toLowerCase(java.util.Locale.ROOT);
+            if (p.endsWith(".html")) return "text/html";
+            if (p.endsWith(".js") || p.endsWith(".mjs")) return "text/javascript";
+            if (p.endsWith(".css")) return "text/css";
+            if (p.endsWith(".json")) return "application/json";
+            if (p.endsWith(".webmanifest")) return "application/manifest+json";
+            if (p.endsWith(".svg")) return "image/svg+xml";
+            if (p.endsWith(".png")) return "image/png";
+            if (p.endsWith(".ico")) return "image/x-icon";
+            if (p.endsWith(".woff2")) return "font/woff2";
+            if (p.endsWith(".woff")) return "font/woff";
+            return "application/octet-stream";
+        }
+
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
-            Uri base = Uri.parse(server);
+            if (APP_HOST.equals(url.getHost())) return false;
+            Uri base = Uri.parse(server == null ? "http://localhost" : server);
             String path = url.getPath() == null ? "" : url.getPath();
             boolean same = url.getHost() != null && url.getHost().equals(base.getHost()) && url.getPort() == base.getPort();
             boolean cloud = url.getHost() != null && url.getHost().equals(Uri.parse(CLOUD).getHost());
@@ -176,7 +233,7 @@ public class MainActivity extends Activity {
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame()) showSetup("Could not reach " + (online ? "the online copy" : server) + "\n(" + error.getDescription() + ")");
+            if (request.isForMainFrame() && !tablet) showSetup("Could not reach " + (online ? "the online copy" : server) + "\n(" + error.getDescription() + ")");
         }
     }
 
@@ -190,6 +247,60 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String server() {
             return server;
+        }
+
+        /**
+         * Tablet copy: POST {@code body} (JSON) to the computer and hand the answer to
+         * window.__lanReply(id, status, text) — status 0 when the computer could not be reached.
+         */
+        @JavascriptInterface
+        public void post(String id, String url, String body, String token) {
+            if (url == null || !(url.startsWith("http://") || url.startsWith("https://")) || !url.contains("/api/offline/")) {
+                reply(id, 0, "");
+                return;
+            }
+            new Thread(() -> {
+                int status = 0;
+                String text = "";
+                java.net.HttpURLConnection c = null;
+                try {
+                    c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                    c.setRequestMethod("POST");
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(120000);
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    if (token != null && !token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
+                    byte[] out = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    c.setFixedLengthStreamingMode(out.length);
+                    try (java.io.OutputStream os = c.getOutputStream()) {
+                        os.write(out);
+                    }
+                    status = c.getResponseCode();
+                    java.io.InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    if (in != null) {
+                        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                        byte[] chunk = new byte[16384];
+                        for (int n; (n = in.read(chunk)) > 0; ) buf.write(chunk, 0, n);
+                        in.close();
+                        text = buf.toString("UTF-8");
+                    }
+                } catch (Exception e) {
+                    status = 0;
+                    text = "";
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+                reply(id, status, text);
+            }).start();
+        }
+
+        private void reply(String id, int status, String text) {
+            String js = "window.__lanReply && window.__lanReply(" + org.json.JSONObject.quote(id) + "," + status + ","
+                    + org.json.JSONObject.quote(text) + ")";
+            runOnUiThread(() -> {
+                if (web != null) web.evaluateJavascript(js, null);
+            });
         }
     }
 
@@ -302,7 +413,8 @@ public class MainActivity extends Activity {
             }
             server = value;
             online = false;
-            prefs().edit().putString(KEY_SERVER, server).apply();
+            tablet = false;
+            prefs().edit().putString(KEY_SERVER, server).putString(KEY_MODE, "pc").apply();
             showWeb(null);
         };
         connect.setOnClickListener(v -> go.run());
@@ -323,6 +435,8 @@ public class MainActivity extends Activity {
         cloud.setBackground(rounded(Color.argb(40, 255, 255, 255), 10));
         cloud.setOnClickListener(v -> {
             online = true;
+            tablet = false;
+            prefs().edit().putString(KEY_MODE, "online").apply();
             showWeb(null);
         });
         box.addView(cloud, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)) {{
@@ -331,6 +445,24 @@ public class MainActivity extends Activity {
         box.addView(text("Shows the last copy uploaded by the computer, from any Wi-Fi or mobile data. "
                 + "Link this phone first: on the shop Wi-Fi open More, then Use this phone anywhere.", 12,
                 Color.argb(150, 255, 255, 255), false), wrap(dp(8)));
+        // Tablet copy: works with no internet; syncs with the computer when it can reach it.
+        Button offline = new Button(this);
+        offline.setText("Use offline on this tablet (no internet needed)");
+        offline.setTextColor(Color.WHITE);
+        offline.setAllCaps(false);
+        offline.setBackground(rounded(Color.argb(40, 255, 255, 255), 10));
+        offline.setOnClickListener(v -> {
+            tablet = true;
+            online = false;
+            prefs().edit().putString(KEY_MODE, "tablet").apply();
+            showWeb(null);
+        });
+        box.addView(offline, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)) {{
+            topMargin = dp(16);
+        }});
+        box.addView(text("Keeps the books on this tablet and saves new entries here, even with no Wi-Fi or data. "
+                + "Link it once with the computer; it sends its entries and gets new data whenever it reaches the computer "
+                + "(shop Wi-Fi or Tailscale).", 12, Color.argb(150, 255, 255, 255), false), wrap(dp(8)));
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(box);
         root.addView(scroll);
@@ -378,7 +510,7 @@ public class MainActivity extends Activity {
 
     private void goBack() {
         if (web != null && web.canGoBack()) web.goBack();
-        else if (web == null && server != null) showWeb(null);
+        else if (web == null && (server != null || tablet)) showWeb(null);
         else finish();
     }
 

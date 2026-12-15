@@ -4,7 +4,8 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { ApiError } from '$lib/api/client';
-	import { cloudLink, cloudMode, loadBook, pair, pairWithCode, saveLink, type Book } from '$lib/cloud/cloud';
+	import { cloudLink, cloudMode, loadBook, offlineMode, pair, pairWithCode, saveLink, type Book } from '$lib/cloud/cloud';
+	import TabletLink from '$lib/components/layout/tablet-link.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
 	import Button from '$lib/components/ui/button.svelte';
 
@@ -44,6 +45,7 @@
 			goto('/dashboard', { replaceState: true });
 			return;
 		}
+		if (offlineMode) return;
 		const b = page.url.searchParams.get('b');
 		const c = page.url.searchParams.get('c');
 		if (b && c) {
@@ -94,7 +96,9 @@
 
 <svelte:head><title>Phone anywhere · Mero Lekhapal</title></svelte:head>
 
-{#if stage === 'checking' || stage === 'linking'}
+{#if offlineMode}
+	<TabletLink />
+{:else if stage === 'checking' || stage === 'linking'}
 	<div class="grid place-items-center gap-3 py-6 text-center">
 		<div class="size-8 animate-spin rounded-full border-4 border-primary/20 border-t-primary"></div>
 		<p class="text-sm text-muted-foreground">{stage === 'linking' ? 'Linking this phone… keep Mero Lekhapal open on the computer.' : 'Opening…'}</p>

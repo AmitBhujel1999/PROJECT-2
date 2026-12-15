@@ -102,6 +102,7 @@ public static class ApiServer
         AuthApi.Map(api);
         AdminApi.Map(api);
         CloudApi.Map(api);
+        OfflineApi.Map(api);
         BackupApi.Map(api);
         ProductsApi.Map(api);
         PartiesApi.Map(api);
@@ -201,6 +202,29 @@ public static class ApiServer
         context.Items[nameof(CompanyRegistry)] = companies;
         if (cloud is not null)
             context.Items[nameof(CloudSync)] = cloud;
+
+        // The Android app's tablet copy: its own screens call from another origin with a bearer token
+        // (no cookies, so no CSRF to check); each endpoint checks the token itself.
+        if (context.Request.Path.StartsWithSegments("/api/offline"))
+        {
+            if (context.Request.Headers.Origin.ToString() == OfflineApi.AppOrigin)
+            {
+                context.Response.Headers.AccessControlAllowOrigin = OfflineApi.AppOrigin;
+                context.Response.Headers.Vary = "Origin";
+            }
+            if (HttpMethods.IsOptions(context.Request.Method))
+            {
+                context.Response.Headers.AccessControlAllowMethods = "POST, OPTIONS";
+                context.Response.Headers.AccessControlAllowHeaders = "Authorization, Content-Type";
+                context.Response.Headers.AccessControlMaxAge = "600";
+                if (context.Request.Headers.ContainsKey("Access-Control-Request-Private-Network"))
+                    context.Response.Headers["Access-Control-Allow-Private-Network"] = "true";
+                context.Response.StatusCode = 204;
+                return;
+            }
+            await next();
+            return;
+        }
 
         var anonymous = context.GetEndpoint()?.Metadata.GetMetadata<AnonymousApi>() is not null;
         if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) && !HttpMethods.IsOptions(context.Request.Method))

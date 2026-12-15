@@ -453,6 +453,12 @@ internal static class Schema
         DROP TABLE cloud_inbox;
         ALTER TABLE cloud_inbox_new RENAME TO cloud_inbox;
         """,
+
+        // 12: tablets that keep their own copy and sync over the shop Wi-Fi (no Firebase): the hash of the
+        // device's secret token (cloud_devices.uid starts with "lan-" for them)
+        """
+        ALTER TABLE cloud_devices ADD COLUMN token_hash TEXT NOT NULL DEFAULT '';
+        """,
     ];
 
     private const string Now = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";

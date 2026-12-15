@@ -35,3 +35,6 @@ screenshots/
 # Local (non-Docker) Windows install: logs, pids, generated secrets
 .local/
 .firebase/
+
+# Screens copied into the Android app at build time (CI)
+android-app/app/src/main/assets/web/
