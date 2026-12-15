@@ -109,7 +109,23 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ web view
 
+    /** The built-in screens are in this app (assets/web/_app). */
+    private boolean hasScreens() {
+        try {
+            String[] files = getAssets().list("web/_app");
+            return files != null && files.length > 0;
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
     private void showWeb(Bundle state) {
+        if (tablet && !hasScreens()) {
+            tablet = false;
+            prefs().edit().putString(KEY_MODE, "pc").apply();
+            showSetup("This copy of the app does not have the built-in screens. Install the newest MeroLekhapal.apk.");
+            return;
+        }
         root.removeAllViews();
         web = new WebView(this);
         WebSettings s = web.getSettings();

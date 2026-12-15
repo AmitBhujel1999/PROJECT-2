@@ -34,6 +34,12 @@ android {
         }
     }
 
+    // The built-in screens (assets/web) keep their code in "_app": by default Android leaves out asset
+    // folders starting with "_" (and dot files), which gave a white screen. Keep everything.
+    androidResources {
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
